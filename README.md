@@ -115,6 +115,12 @@ Lecteur maison, identique sur tous les navigateurs :
 - **Mode cinéma** : bouton du lecteur ou touche T ; page assombrie et vidéo sur toute la largeur, sans plein écran.
   Mémorisé dans le navigateur.
 - **Écran de chargement** : logo animé au démarrage (fixe si le système demande moins d'animations).
+- **Bannière animée** : en mode gestion, bouton « Bannière animée » d'une série. Soit un extrait automatique de 6 s
+  au milieu d'un épisode au choix, soit une vidéo courte importée (60 Mo max, 8 premières secondes gardées). ffmpeg
+  la convertit en boucle MP4 muette de 1280 px de large au plus. Elle joue derrière le titre, sur l'accueil
+  (diapositive affichée seulement) et sur la page de la série, en fondu au-dessus de l'image fixe. Jamais chargée si le
+  système demande moins d'animations ou en mode économie de données. Un bouton pause est affiché dans le héros : il
+  arrête aussi le zoom lent de l'image et le défilement du carrousel, et reste mémorisé sur l'appareil.
 
 ### Accueil et décor
 
@@ -155,6 +161,10 @@ Menu du compte > **Tableau de bord** (`/admin`), actualisé toutes les 10 second
   progression et sa liste.
 - **Avatars** : un emoji et une couleur, choisis par chacun ; affichés dans le menu, les profils, les comptes,
   l'activité et les statistiques.
+- **Avatars animés** : dans « Mon compte et profils », « Importer un GIF ou une vidéo » (15 Mo max). ffmpeg la recadre
+  en carré de 256 px, garde 4 s, sans le son, et en extrait une image fixe. L'animation joue en grande taille
+  (« Qui regarde ? », comptes, profils) ; en petite taille (barre du haut, tableau de bord) et si le système demande
+  moins d'animations, l'image fixe est affichée. Choisir un emoji remplace l'animation (fichiers supprimés).
 - **Mon historique** (menu du compte) : tout ce que le profil a regardé, par jour, avec l'heure et l'avancement ;
   retirer une entrée ou tout effacer (la progression correspondante est remise à zéro).
 
@@ -368,6 +378,11 @@ lectures (GET, sauf `/api/users` et `/api/storage`), à sa progression et à son
 | GET | /api/recent | Épisodes récemment ajoutés (avec `is_new` pour le compte) |
 | GET | /api/media/storyboard/:id | Planche d'aperçus |
 | DELETE | /api/series/:id/banner | Retirer la bannière |
+| PUT / DELETE | /api/series/:id/loop | Bannière animée : vidéo courte importée (corps brut, 60 Mo max) / retrait |
+| POST | /api/series/:id/loop/auto | Bannière animée : extrait de 6 s au milieu d'un épisode `{ episode_id?, start? }` |
+| GET | /api/media/loop/:id | Boucle vidéo de la bannière animée |
+| PUT / DELETE | /api/me/profiles/:id/animation | Avatar animé : GIF ou vidéo (corps brut, 15 Mo max) / retrait |
+| GET | /api/media/avatar/:uuid.mp4, /api/media/avatar/:uuid.jpg | Avatar animé, image fixe |
 | GET | /api/media/banner/:id | Bannière de la série |
 | GET | /api/admin/anilist/search?q= | Recherche AniList (administrateurs) |
 | POST | /api/series/:id/anilist | Import d'une fiche `{ id, description?, cover?, banner? }` |

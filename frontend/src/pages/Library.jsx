@@ -9,6 +9,8 @@ import Icon from '../components/Icon.jsx';
 import Poster from '../components/Poster.jsx';
 import Thumb from '../components/Thumb.jsx';
 import { LogoMark } from '../components/Logo.jsx';
+import { HeroLoop, MotionToggle } from '../components/HeroLoop.jsx';
+import { useMotionPaused } from '../motion.js';
 
 function greeting() {
   const h = new Date().getHours();
@@ -245,7 +247,9 @@ const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.
 /** Carrousel de l'accueil : defilement automatique (pause au survol, au focus et si l'onglet est cache). */
 function HeroCarousel({ slides }) {
   const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const [hoverPaused, setPaused] = useState(false);
+  const motionPaused = useMotionPaused(); // bouton pause du heros : arrete aussi le defilement automatique
+  const paused = hoverPaused || motionPaused;
   const touch = useRef(null);
   const count = slides.length;
   const go = useCallback((i) => setIndex(((i % count) + count) % count), [count]);
@@ -260,7 +264,7 @@ function HeroCarousel({ slides }) {
   if (!count) return null;
   return (
     <section
-      className="hero carousel"
+      className={`hero carousel${motionPaused ? ' motion-paused' : ''}`}
       aria-roledescription="carrousel"
       aria-label="Séries mises en avant"
       onPointerEnter={(e) => { if (e.pointerType === 'mouse') setPaused(true); }}
@@ -282,6 +286,11 @@ function HeroCarousel({ slides }) {
         <>
           <button className="car-arrow prev" onClick={() => go(index - 1)} aria-label="Série précédente"><Icon name="chevronLeft" size={22} /></button>
           <button className="car-arrow next" onClick={() => go(index + 1)} aria-label="Série suivante"><Icon name="chevronRight" size={22} /></button>
+        </>
+      )}
+      <div className="hero-controls">
+        <MotionToggle />
+        {count > 1 && (
           <div className="car-dots" role="tablist" aria-label="Choisir une série">
             {slides.map((sl, i) => (
               <button key={sl.series.id} role="tab" aria-selected={i === index} aria-label={sl.series.title} className={i === index ? 'on' : ''}
@@ -290,8 +299,8 @@ function HeroCarousel({ slides }) {
               </button>
             ))}
           </div>
-        </>
-      )}
+        )}
+      </div>
     </section>
   );
 }
@@ -308,6 +317,8 @@ function Slide({ series, recent, active, label }) {
       <div className="hero-media">
         {bg ? <img className={`hero-bg${active ? ' kenburns' : ''}`} src={bg} alt="" />
           : series.cover_url && <img className="hero-bg blur" src={series.cover_url} alt="" />}
+        {/* Banniere animee : chargee seulement pour la diapositive affichee */}
+        <HeroLoop src={series.loop_url} active={active} />
       </div>
       <div className="hero-shade" />
       <div className="hero-content">

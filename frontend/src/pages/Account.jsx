@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useApi } from '../hooks.js';
 import Icon from '../components/Icon.jsx';
@@ -58,9 +58,56 @@ function ProfileEditor({ profile, title }) {
       <h2><Icon name="sparkle" size={18} /> {title}</h2>
       <label>Prénom affiché<input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} required /></label>
       <AvatarPicker value={avatar} onChange={setAvatar} />
+      <AnimatedAvatar profileId={profile.id} avatar={avatar} onChange={(a) => { setAvatar(a); setMsg(null); }} />
       {msg && <p className={msg.ok ? 'notice small' : 'alert small'}>{msg.text}</p>}
       <div className="row-actions"><button className="primary" type="submit">Enregistrer</button></div>
     </form>
+  );
+}
+
+/**
+ * Avatar anime : un GIF ou une courte video, convertie par le serveur en boucle carree de 4 s (sans le son).
+ * L'envoi est enregistre tout de suite (pas besoin du bouton « Enregistrer »).
+ */
+function AnimatedAvatar({ profileId, avatar, onChange }) {
+  const input = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const [done, setDone] = useState(false);
+  async function upload(file) {
+    if (!file) return;
+    setBusy(true); setError(null); setDone(false);
+    try {
+      const p = await api.putFile(`/me/profiles/${profileId}/animation`, file);
+      onChange(p.avatar);
+      setDone(true);
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
+  }
+  async function remove() {
+    setBusy(true); setError(null);
+    try {
+      const p = await api.del(`/me/profiles/${profileId}/animation`);
+      onChange(p.avatar);
+    } catch (err) { setError(err.message); } finally { setBusy(false); }
+  }
+  return (
+    <div className="anim-avatar">
+      <div className="anim-avatar-head">
+        <strong>Avatar animé</strong>
+        <span className="muted small">GIF ou courte vidéo (15 Mo maximum) : recadrée en carré, 4 secondes en boucle, sans le son.</span>
+      </div>
+      <div className="row-actions start">
+        <button type="button" className="ghost-btn" disabled={busy} onClick={() => input.current?.click()}>
+          {busy ? <span className="spinner" aria-hidden="true" /> : <Icon name="upload" size={16} />}
+          {busy ? 'Conversion…' : avatar?.anim ? 'Changer l\'animation' : 'Importer un GIF ou une vidéo'}
+        </button>
+        {avatar?.anim && <button type="button" className="ghost-btn danger" disabled={busy} onClick={remove}>Retirer l'animation</button>}
+      </div>
+      <input ref={input} type="file" hidden accept="image/gif,video/mp4,video/webm,video/quicktime,.gif,.mp4,.webm,.mov"
+        onChange={(e) => { upload(e.target.files[0]); e.target.value = ''; }} />
+      {done && <p className="notice small" role="status">Avatar animé enregistré. Recharge la page pour le voir dans la barre du haut.</p>}
+      {error && <p className="alert small" role="alert">{error}</p>}
+    </div>
   );
 }
 

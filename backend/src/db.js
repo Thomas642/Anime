@@ -47,6 +47,8 @@ function migrate(db) {
     ['auth_session', 'profile_id', 'INTEGER'],
     // Fiche : titres original et romaji (recherche, affichage), banniere importee.
     ['series', 'title_native', 'TEXT'], ['series', 'title_romaji', 'TEXT'], ['series', 'banner_file', 'TEXT'],
+    // Banniere animee : courte boucle video derriere le titre (heros de l'accueil et de la page serie).
+    ['series', 'loop_file', 'TEXT'],
   ];
   for (const [table, col, type] of added) {
     if (!has(table, col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);

@@ -12,6 +12,8 @@ import { useManage } from '../manage.js';
 import Icon from '../components/Icon.jsx';
 import Poster from '../components/Poster.jsx';
 import Thumb from '../components/Thumb.jsx';
+import { HeroLoop, MotionToggle } from '../components/HeroLoop.jsx';
+import { useMotionPaused } from '../motion.js';
 
 const ACCEPT_ALL = [...VIDEO_EXT, ...SUBTITLE_EXT].map((e) => `.${e}`).join(',');
 const ACCEPT_SUBS = SUBTITLE_EXT.map((e) => `.${e}`).join(',');
@@ -37,6 +39,7 @@ export default function Series({ user }) {
   const { data: series, error } = useApi(`/series/${id}`, { refreshMs: poll ? 4000 : 0 });
   const manage = useManage() && user.role === 'admin';
   const jobs = useUploads();
+  const motionPaused = useMotionPaused();
   useProgress();
 
   const [season, setSeason] = useState(null);
@@ -98,15 +101,17 @@ export default function Series({ user }) {
 
   return (
     <div className="themed" style={accentStyle(series.accent)}>
-      <section className="series-hero">
+      <section className={`series-hero${motionPaused ? ' motion-paused' : ''}`}>
         {/* Fond net : image de l'episode a lancer ; sinon l'affiche floutee. */}
         <div className="hero-media">
           {series.banner_url ? <img className="hero-bg banner kenburns" src={series.banner_url} alt="" />
             : (next?.episode.thumb_url || ready.find((e) => e.thumb_url)?.thumb_url)
             ? <img className="hero-bg kenburns" src={next?.episode.thumb_url || ready.find((e) => e.thumb_url).thumb_url} alt="" />
             : series.cover_url && <img className="hero-bg blur" src={series.cover_url} alt="" />}
+          <HeroLoop src={series.loop_url} />
         </div>
         <div className="hero-shade" />
+        <div className="hero-controls"><MotionToggle /></div>
         <div className="series-hero-inner">
           <BackLink />
           <div className="series-hero-body">
@@ -263,6 +268,7 @@ function ManagePanel({ series }) {
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [anilist, setAnilist] = useState(false);
+  const [loopOpen, setLoopOpen] = useState(false);
   const [report, setReport] = useState(null);
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -355,6 +361,7 @@ function ManagePanel({ series }) {
         <div className="row-actions">
           <button className="ghost-btn" onClick={() => setEditing(!editing)}><Icon name="edit" size={16} /> Titre et description</button>
           <button className="ghost-btn" onClick={() => setAnilist(!anilist)}><Icon name="sparkle" size={16} /> Fiche AniList</button>
+          <button className="ghost-btn" onClick={() => setLoopOpen(!loopOpen)} aria-expanded={loopOpen}><Icon name="cinema" size={16} /> Bannière animée{series.loop_url ? ' ✓' : ''}</button>
           <button className="ghost-btn" onClick={() => coverInput.current?.click()}><Icon name="library" size={16} /> {series.has_custom_cover ? 'Changer l\'affiche' : 'Choisir une affiche'}</button>
           {series.has_custom_cover && <button className="ghost-btn" onClick={removeCover}>Retirer l'affiche</button>}
           {series.banner_url && <button className="ghost-btn" onClick={async () => { try { await api.del(`/series/${series.id}/banner`); } catch (err) { setError(err.message); } }}>Retirer la bannière</button>}
@@ -366,6 +373,7 @@ function ManagePanel({ series }) {
       {error && <p className="alert">{error}</p>}
       {editing && <EditSeries series={series} onClose={() => setEditing(false)} />}
       {anilist && <AniListPanel series={series} onClose={() => setAnilist(false)} />}
+      {loopOpen && <LoopPanel series={series} onClose={() => setLoopOpen(false)} />}
 
       <div
         className={`dropzone${dragOver ? ' over' : ''}`}
@@ -392,6 +400,67 @@ function ManagePanel({ series }) {
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * Banniere animee : courte boucle video muette derriere le titre (accueil et page de la serie).
+ * Soit un extrait automatique de 6 s au milieu d'un episode, soit une video importee (8 premieres secondes).
+ * La conversion (ffmpeg, sur le serveur) prend quelques secondes.
+ */
+function LoopPanel({ series, onClose }) {
+  const ready = series.episodes.filter((e) => e.status === 'ready');
+  const [episodeId, setEpisodeId] = useState(ready[0]?.id || '');
+  const [busy, setBusy] = useState(null); // 'auto' | 'upload' | 'remove'
+  const [error, setError] = useState(null);
+  const input = useRef(null);
+
+  async function run(kind, fn) {
+    setBusy(kind); setError(null);
+    try { await fn(); } catch (err) { setError(err.message); } finally { setBusy(null); }
+  }
+  const auto = () => run('auto', () => api.post(`/series/${series.id}/loop/auto`, { episode_id: Number(episodeId) }));
+  const upload = (file) => file && run('upload', () => api.putFile(`/series/${series.id}/loop`, file));
+  const remove = () => run('remove', () => api.del(`/series/${series.id}/loop`));
+
+  return (
+    <div className="loop-panel">
+      <div className="report-head">
+        <strong>Bannière animée</strong>
+        <button className="icon-btn ghost" onClick={onClose} aria-label="Fermer"><Icon name="close" size={16} /></button>
+      </div>
+      <p className="muted small">
+        Une courte boucle vidéo, sans le son, joue derrière le titre sur l'accueil et sur cette page.
+        Elle ne se lance pas pour les personnes qui ont demandé moins d'animations, et un bouton pause est toujours affiché.
+      </p>
+      {series.loop_url && (
+        <video className="loop-preview" src={series.loop_url} muted loop playsInline controls aria-label="Aperçu de la bannière animée" />
+      )}
+      <div className="loop-actions">
+        <div className="loop-auto">
+          <label>Extrait de 6 s au milieu de
+            <select value={episodeId} onChange={(e) => setEpisodeId(e.target.value)} disabled={!ready.length || !!busy}>
+              {ready.length ? ready.map((e) => <option key={e.id} value={e.id}>{seasonName(series, e.season)} · {episodeLabel(e)}</option>)
+                : <option value="">Aucun épisode prêt</option>}
+            </select>
+          </label>
+          <button type="button" className="primary" onClick={auto} disabled={!ready.length || !!busy}>
+            {busy === 'auto' ? <span className="spinner" aria-hidden="true" /> : <Icon name="sparkle" size={16} />}
+            {busy === 'auto' ? 'Découpage…' : 'Créer l\'extrait'}
+          </button>
+        </div>
+        <div className="row-actions start">
+          <button type="button" className="ghost-btn" onClick={() => input.current?.click()} disabled={!!busy}>
+            {busy === 'upload' ? <span className="spinner" aria-hidden="true" /> : <Icon name="upload" size={16} />}
+            {busy === 'upload' ? 'Conversion…' : 'Importer une vidéo courte'}
+          </button>
+          {series.loop_url && <button type="button" className="ghost-btn danger" onClick={remove} disabled={!!busy}>Retirer la bannière animée</button>}
+        </div>
+        <span className="muted small">Vidéo importée : 60 Mo maximum, seules les 8 premières secondes sont gardées.</span>
+      </div>
+      <input ref={input} type="file" hidden accept={ACCEPT_VIDEO} onChange={(e) => { upload(e.target.files[0]); e.target.value = ''; }} />
+      {error && <p className="alert small" role="alert">{error}</p>}
+    </div>
   );
 }
 

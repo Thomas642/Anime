@@ -823,7 +823,10 @@ kbd { display: inline-block; min-width: 1.7em; text-align: center; font: 600 0.7
 .car-arrow.next { right: max(12px, calc(var(--edge) - 58px)); }
 .carousel:hover .car-arrow, .car-arrow:focus-visible { opacity: 1; }
 .car-arrow:hover { background: rgba(9, 8, 13, 0.7); }
-.car-dots { position: absolute; z-index: 3; right: var(--edge); bottom: 2.75rem; display: flex; gap: 0.25rem; }
+.car-dots { display: flex; gap: 0.25rem; }
+/* Coin du heros : bouton pause des animations + points du carrousel */
+.hero-controls { position: absolute; z-index: 3; right: var(--edge); bottom: 2.75rem; display: flex; align-items: center; gap: 0.75rem; }
+.series-hero .hero-controls { bottom: 1.5rem; }
 /* Bouton de 34×24 px (cible tactile WCAG 2.5.8) ; la barre visible de 5 px est dessinee par ::before */
 .car-dots button { width: 34px; height: 24px; padding: 0; border: none; border-radius: 0; background: transparent; position: relative; }
 .car-dots button:hover { background: transparent; }
@@ -836,7 +839,7 @@ kbd { display: inline-block; min-width: 1.7em; text-align: center; font: 600 0.7
 .car-dots button span { background: var(--accent); transform-origin: left; animation: grow linear forwards; }
 @keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @media (hover: none) { .car-arrow { display: none; } }
-@media (max-width: 640px) { .car-dots { left: var(--edge); right: auto; bottom: 0.5rem; } }
+@media (max-width: 640px) { .carousel .hero-controls { left: var(--edge); right: auto; bottom: 0.5rem; } .series-hero .hero-controls { top: 5.5rem; bottom: auto; } }
 
 /* ─── Decor de saison ───────────────────────────────────────────────────── */
 .seasonal { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
@@ -1022,3 +1025,34 @@ main:focus { outline: none; } /* focus deplace par programme au changement de pa
   /* .next-count > span (compte a rebours avant l'episode suivant) est exclu : c'est une information, pas un decor */
   ::view-transition-old(root), ::view-transition-new(root) { animation: none !important; }
 }
+
+/* ─── Banniere animee (boucle video derriere le titre) ──────────────────── */
+/* La video se pose sur l'image fixe et n'apparait qu'une fois en lecture : pas d'ecran noir au chargement. */
+.hero-loop {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none;
+  opacity: 0; transition: opacity var(--dur-4) var(--ease);
+}
+.hero-loop.ready { opacity: 1; }
+.series-hero .hero-loop { object-position: center 30%; }
+/* Bouton pause : toujours visible (WCAG 2.2.2), discret */
+.hero-pause {
+  width: 36px; height: 36px; padding: 0; border-radius: var(--radius-full);
+  background: rgba(9, 8, 13, 0.5); border-color: rgba(255, 255, 255, 0.22); color: #fff; backdrop-filter: blur(8px);
+}
+.hero-pause:hover { background: rgba(9, 8, 13, 0.75); }
+.hero-pause[aria-pressed="true"] { border-color: var(--accent); }
+/* Pause demandee : le zoom lent de l'image s'arrete aussi */
+.motion-paused .kenburns { animation-play-state: paused; }
+
+.loop-panel { margin: 0 0 1rem; padding: 1rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg-2); display: flex; flex-direction: column; gap: 0.75rem; }
+.loop-panel p { margin: 0; }
+.loop-preview { width: min(100%, 480px); aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--radius-xs); background: #000; }
+.loop-actions { display: flex; flex-direction: column; gap: 0.75rem; }
+.loop-auto { display: flex; gap: 0.5rem; align-items: flex-end; flex-wrap: wrap; }
+.loop-auto label { flex: 1; min-width: 220px; }
+
+/* ─── Avatars animes ────────────────────────────────────────────────────── */
+.avatar.anim { overflow: hidden; padding: 0; }
+.avatar.anim video, .avatar.anim img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.anim-avatar { display: flex; flex-direction: column; gap: 0.5rem; padding-top: 0.75rem; border-top: 1px solid var(--line); }
+.anim-avatar-head { display: flex; flex-direction: column; gap: 0.125rem; }

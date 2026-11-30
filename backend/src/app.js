@@ -5,11 +5,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import {
-  MAX_PROFILES, ROLES, createAuth, hashPassword, publicUser, validateAvatar, validatePassword, validateUsername, verifyPassword,
+  AVATAR_COLORS, AVATAR_EMOJIS, MAX_PROFILES, ROLES, createAuth, hashPassword, publicUser, validateAvatar, validatePassword, validateUsername, verifyPassword,
 } from './lib/auth.js';
 import { SUBTITLE_EXTENSIONS, toWebVtt } from './lib/subtitles.js';
 import { createProcessor } from './lib/processor.js';
-import { dominantColor, ffmpegAvailable, shrinkImage } from './lib/media.js';
+import { dominantColor, durationOf, ffmpegAvailable, makeAvatarLoop, makeHeroLoop, shrinkImage } from './lib/media.js';
 import { downloadImage, getAnime, searchAnime } from './lib/anilist.js';
 
 // Formats video acceptes et type MIME annonce au navigateur. Le MP4 (H.264 + AAC) est le plus
@@ -84,6 +84,7 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
   fs.mkdirSync(path.join(mediaDir, 'videos'), { recursive: true });
   fs.mkdirSync(path.join(mediaDir, 'subtitles'), { recursive: true });
   fs.mkdirSync(path.join(mediaDir, 'images'), { recursive: true });
+  for (const d of ['loops', 'avatars', 'tmp']) fs.mkdirSync(path.join(mediaDir, d), { recursive: true });
   const abs = (rel) => path.join(mediaDir, rel);
   const removeFile = (rel) => { if (rel) fs.rmSync(abs(rel), { force: true }); };
   const fileSize = (p) => { try { return fs.statSync(p).size; } catch { return 0; } };
@@ -155,6 +156,7 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
   const seriesView = (s) => ({
     ...s, cover_file: undefined, has_custom_cover: !!s.cover_file, cover_url: coverUrl(s),
     banner_file: undefined, banner_url: s.banner_file ? `/api/media/banner/${s.id}?v=${version(s.banner_file)}` : null,
+    loop_file: undefined, loop_url: s.loop_file ? `/api/media/loop/${s.id}?v=${version(s.loop_file)}` : null,
     genres: s.genres ? JSON.parse(s.genres) : [], season_names: s.season_names ? JSON.parse(s.season_names) : {},
     intro: s.intro_start !== null && s.intro_end !== null ? { start: s.intro_start, end: s.intro_end } : null,
     intro_start: undefined, intro_end: undefined,
@@ -172,6 +174,33 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
       chunks.push(c);
     }
     return Buffer.concat(chunks);
+  }
+
+  /** Recoit un corps binaire (video courte, GIF) directement dans un fichier temporaire, avec une taille maximale. */
+  async function receiveFile(req, max, what = 'Fichier') {
+    const tooBig = () => httpError(413, `${what} trop volumineux (${Math.round(max / 1024 / 1024)} Mo maximum)`);
+    const len = Number(req.headers['content-length']);
+    if (Number.isInteger(len) && len > max) throw tooBig();
+    const tmp = abs(`tmp/${crypto.randomUUID()}.upload`);
+    let total = 0;
+    try {
+      await pipeline(req, async function* limit(source) {
+        for await (const c of source) {
+          total += c.length;
+          if (total > max) throw tooBig();
+          yield c;
+        }
+      }, fs.createWriteStream(tmp));
+    } catch (err) {
+      fs.rmSync(tmp, { force: true });
+      throw err.status ? err : httpError(400, 'Envoi interrompu');
+    }
+    if (!total) { fs.rmSync(tmp, { force: true }); throw httpError(400, `${what} vide`); }
+    return tmp;
+  }
+
+  async function requireFfmpeg() {
+    if (!(await ffmpegAvailable())) throw httpError(503, 'ffmpeg n\'est pas installé sur le serveur : conversion impossible');
   }
 
   // Largeurs maximales enregistrees : une affiche s'affiche au plus sur ~220 px (x2 pour les ecrans haute densite),
@@ -241,7 +270,7 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     if (req.method === 'GET' && !/^\/(storage|users|admin)(\/|$)/.test(req.path)) return next();
     if (/^\/(progress|watchlist)\/\d+$/.test(req.path) && ['PUT', 'DELETE'].includes(req.method)) return next();
     if (['/me/password', '/me/settings'].includes(req.path) && req.method === 'PUT') return next();
-    if (/^\/me\/(profile|profiles)(\/\d+)?$/.test(req.path) && ['POST', 'PUT', 'DELETE'].includes(req.method)) return next();
+    if (/^\/me\/(profile|profiles)(\/\d+(\/animation)?)?$/.test(req.path) && ['POST', 'PUT', 'DELETE'].includes(req.method)) return next();
     if (req.path === '/me/history' && req.method === 'DELETE') return next();
     return auth.requireAdmin(req, res, next);
   });
@@ -320,9 +349,57 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     if (pid !== req.user.id && !isMain(req)) throw httpError(403, 'Seul le profil principal peut modifier les autres profils');
     const b = req.body || {};
     const name = 'name' in b ? profileName(b.name) : target.display_name;
-    const avatar = 'avatar' in b ? validateAvatar(b.avatar) : target.avatar;
+    let avatar = 'avatar' in b ? validateAvatar(b.avatar) : target.avatar;
+    // L'animation n'est jamais fixee par ce formulaire : elle est gardee si le client renvoie la meme,
+    // sinon (emoji choisi, avatar retire) ses fichiers sont supprimes.
+    if ('avatar' in b && target.avatar?.anim) {
+      if (avatar && b.avatar?.anim === target.avatar.anim) avatar = { ...avatar, anim: target.avatar.anim };
+      else removeAvatarFiles(target.avatar);
+    }
     db.prepare('UPDATE app_user SET display_name = ?, avatar = ? WHERE id = ?').run(name, avatar ? JSON.stringify(avatar) : null, pid);
     res.json(profilesOf(req.user.account_id).find((p) => p.id === pid));
+  });
+
+  // ---------- Avatar anime (GIF ou courte video -> boucle MP4 carree + image fixe) ----------
+  const AVATAR_MAX_BYTES = 15 * 1024 * 1024;
+  function removeAvatarFiles(avatar) {
+    if (!avatar?.anim || !/^[0-9a-f-]{36}$/.test(avatar.anim)) return;
+    removeFile(`avatars/${avatar.anim}.mp4`);
+    removeFile(`avatars/${avatar.anim}.jpg`);
+  }
+  function editableProfile(req) {
+    const pid = id(req.params.id);
+    const target = profilesOf(req.user.account_id).find((p) => p.id === pid);
+    if (!target) throw notFound('Profil');
+    if (pid !== req.user.id && !isMain(req)) throw httpError(403, 'Seul le profil principal peut modifier les autres profils');
+    return target;
+  }
+
+  r.put('/me/profiles/:id/animation', async (req, res) => {
+    const target = editableProfile(req);
+    await requireFfmpeg();
+    const tmp = await receiveFile(req, AVATAR_MAX_BYTES, 'Fichier');
+    const anim = crypto.randomUUID();
+    try {
+      await makeAvatarLoop(tmp, abs(`avatars/${anim}.mp4`), abs(`avatars/${anim}.jpg`));
+    } catch (err) {
+      removeAvatarFiles({ anim });
+      throw httpError(422, `Conversion impossible (GIF ou vidéo attendu) : ${err.message}`);
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
+    removeAvatarFiles(target.avatar);
+    const base = target.avatar || { emoji: AVATAR_EMOJIS[0], color: AVATAR_COLORS[0] };
+    db.prepare('UPDATE app_user SET avatar = ? WHERE id = ?').run(JSON.stringify({ emoji: base.emoji, color: base.color, anim }), target.id);
+    res.json(profilesOf(req.user.account_id).find((p) => p.id === target.id));
+  });
+
+  r.delete('/me/profiles/:id/animation', (req, res) => {
+    const target = editableProfile(req);
+    removeAvatarFiles(target.avatar);
+    const avatar = target.avatar ? { emoji: target.avatar.emoji, color: target.avatar.color } : null;
+    db.prepare('UPDATE app_user SET avatar = ? WHERE id = ?').run(avatar ? JSON.stringify(avatar) : null, target.id);
+    res.json(profilesOf(req.user.account_id).find((p) => p.id === target.id));
   });
 
   r.delete('/me/profiles/:id', (req, res) => {
@@ -330,6 +407,7 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     if (!isMain(req)) throw httpError(403, 'Seul le profil principal peut supprimer des profils');
     const p = db.prepare('SELECT * FROM app_user WHERE id = ? AND parent_id = ?').get(pid, req.user.account_id);
     if (!p) throw notFound('Profil');
+    removeAvatarFiles(p.avatar ? JSON.parse(p.avatar) : null);
     db.transaction(() => {
       db.prepare('UPDATE auth_session SET profile_id = NULL WHERE profile_id = ?').run(pid);
       db.prepare('DELETE FROM app_user WHERE id = ?').run(pid); // progression, ma liste : supprimees en cascade
@@ -591,6 +669,10 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     if (!u) throw notFound('Compte');
     if (u.id === req.user.id) throw httpError(409, 'Tu ne peux pas supprimer ton propre compte');
     if (u.role === 'admin' && !u.disabled && activeAdmins() <= 1) throw httpError(409, 'Il faut garder au moins un administrateur actif');
+    // Avatars animes du compte et de ses profils (supprimes en cascade dans la base).
+    for (const x of db.prepare('SELECT avatar FROM app_user WHERE id = ? OR parent_id = ?').all(u.id, u.id)) {
+      removeAvatarFiles(x.avatar ? JSON.parse(x.avatar) : null);
+    }
     db.transaction(() => {
       db.prepare('DELETE FROM auth_session WHERE user_id = ?').run(u.id);
       db.prepare('DELETE FROM app_user WHERE id = ?').run(u.id);
@@ -743,6 +825,63 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     res.json(seriesView(getSeries(s.id)));
   });
 
+  // ---------- Banniere animee (boucle video derriere le titre) ----------
+  const LOOP_MAX_BYTES = 60 * 1024 * 1024; // sous la limite de 70 Mo du nginx du conteneur
+  const LOOP_AUTO_SECONDS = 6;
+  const LOOP_UPLOAD_SECONDS = 8;
+
+  async function setLoop(s, input, opts) {
+    const file = `loops/${crypto.randomUUID()}.mp4`;
+    try {
+      await makeHeroLoop(input, abs(file), opts);
+    } catch (err) {
+      removeFile(file);
+      throw httpError(422, `Conversion impossible : ${err.message}`);
+    }
+    removeFile(s.loop_file);
+    db.prepare('UPDATE series SET loop_file = ? WHERE id = ?').run(file, s.id);
+  }
+
+  // Video courte importee : les 8 premieres secondes, sans le son.
+  r.put('/series/:id/loop', async (req, res) => {
+    const s = getSeries(id(req.params.id));
+    if (!s) throw notFound('Serie');
+    await requireFfmpeg();
+    const tmp = await receiveFile(req, LOOP_MAX_BYTES, 'Vidéo');
+    try {
+      await setLoop(s, tmp, { start: 0, seconds: LOOP_UPLOAD_SECONDS });
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
+    res.json(seriesView(getSeries(s.id)));
+  });
+
+  // Extrait automatique : 6 s au milieu d'un episode (le premier pret si aucun n'est indique).
+  r.post('/series/:id/loop/auto', async (req, res) => {
+    const s = getSeries(id(req.params.id));
+    if (!s) throw notFound('Serie');
+    await requireFfmpeg();
+    const ready = episodesOf(s.id).filter((e) => e.status === 'ready');
+    const e = req.body?.episode_id ? ready.find((x) => x.id === Number(req.body.episode_id)) : ready[0];
+    if (!e) throw httpError(400, 'Aucun épisode prêt dans cette série');
+    const duration = (e.media_info && Number(JSON.parse(e.media_info).duration)) || await durationOf(abs(e.video_file));
+    if (!duration) throw httpError(422, 'Durée de l\'épisode inconnue');
+    const seconds = Math.min(LOOP_AUTO_SECONDS, duration);
+    let start = Number(req.body?.start);
+    if (!Number.isFinite(start)) start = duration / 2 - seconds / 2;
+    start = Math.min(Math.max(0, start), Math.max(0, duration - seconds));
+    await setLoop(s, abs(e.video_file), { start, seconds });
+    res.json(seriesView(getSeries(s.id)));
+  });
+
+  r.delete('/series/:id/loop', (req, res) => {
+    const s = getSeries(id(req.params.id));
+    if (!s) throw notFound('Serie');
+    removeFile(s.loop_file);
+    db.prepare('UPDATE series SET loop_file = NULL WHERE id = ?').run(s.id);
+    res.json(seriesView(getSeries(s.id)));
+  });
+
   r.delete('/series/:id', (req, res) => {
     const sid = id(req.params.id);
     if (!getSeries(sid)) throw notFound('Serie');
@@ -751,6 +890,7 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     eps.forEach(deleteEpisodeFiles);
     removeFile(getSeries(sid).cover_file);
     removeFile(getSeries(sid).banner_file);
+    removeFile(getSeries(sid).loop_file);
     db.prepare('DELETE FROM series WHERE id = ?').run(sid);
     res.status(204).end();
   });
@@ -961,6 +1101,25 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     const s = getSeries(id(req.params.id));
     if (!s?.banner_file) throw notFound('Bannière');
     sendImage(res, next, s.banner_file);
+  });
+
+  r.get('/media/loop/:id', (req, res, next) => {
+    const s = getSeries(id(req.params.id));
+    if (!s?.loop_file) throw notFound('Bannière animée');
+    res.type('video/mp4');
+    res.sendFile(abs(s.loop_file), { headers: { 'Cache-Control': 'private, max-age=31536000, immutable' } }, (err) => {
+      if (err && !res.headersSent) next(err);
+    });
+  });
+
+  // Avatars animes : nom de fichier aleatoire (uuid), verifie strictement.
+  r.get('/media/avatar/:file', (req, res, next) => {
+    const m = /^([0-9a-f-]{36})\.(mp4|jpg)$/.exec(req.params.file);
+    if (!m) throw notFound('Avatar');
+    res.type(m[2] === 'mp4' ? 'video/mp4' : 'image/jpeg');
+    res.sendFile(abs(`avatars/${req.params.file}`), { headers: { 'Cache-Control': 'private, max-age=31536000, immutable' } }, (err) => {
+      if (err && !res.headersSent) next(err);
+    });
   });
 
   r.get('/media/cover/:id', (req, res, next) => {

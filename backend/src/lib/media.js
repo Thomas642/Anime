@@ -159,6 +159,46 @@ export async function shrinkImage(input, output, maxWidth) {
   }
 }
 
+/** Duree d'un fichier video en secondes (ffprobe), ou null si illisible. */
+export async function durationOf(input) {
+  try {
+    const d = Number((await probe(input)).format?.duration);
+    return Number.isFinite(d) && d > 0 ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Boucle video muette pour le fond d'un heros (banniere animee) : extrait de `seconds` secondes a partir de `start`,
+ * 1280 px de large au plus, 24 images/s, H.264 sans son, moov en tete (lecture immediate dans le navigateur).
+ * Quelques centaines de Ko a 1-2 Mo pour 6 s : bien plus leger qu'un GIF.
+ */
+export async function makeHeroLoop(input, output, { start = 0, seconds = 6 } = {}) {
+  await run('ffmpeg', ['-hide_banner', '-nostdin', '-y', '-ss', String(Math.max(0, start)), '-i', input, '-t', String(seconds),
+    '-an', '-sn', '-dn', '-vf', "scale='min(1280,iw)':-2,fps=24,format=yuv420p",
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-movflags', '+faststart', output], { timeoutMs: 180000 });
+  try { if (fs.statSync(output).size > 0) return; } catch { /* absent */ }
+  throw new Error('ffmpeg n\'a produit aucune video');
+}
+
+/**
+ * Avatar anime a partir d'un GIF ou d'une courte video : carre recadre au centre, 256 px, 4 s au plus, sans son,
+ * en MP4 (boucle) + une image fixe JPEG (premiere image) pour les petites tailles et le mouvement reduit.
+ */
+export async function makeAvatarLoop(input, videoOut, posterOut) {
+  const square = "crop='min(iw,ih)':'min(iw,ih)',scale=256:256";
+  await run('ffmpeg', ['-hide_banner', '-nostdin', '-y', '-i', input, '-t', '4', '-an', '-sn', '-dn',
+    '-vf', `${square},fps=24,format=yuv420p`, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26',
+    '-movflags', '+faststart', videoOut], { timeoutMs: 120000 });
+  await run('ffmpeg', ['-hide_banner', '-nostdin', '-y', '-i', input, '-frames:v', '1', '-update', '1',
+    '-vf', square, '-q:v', '3', posterOut], { timeoutMs: 60000 });
+  for (const f of [videoOut, posterOut]) {
+    try { if (fs.statSync(f).size > 0) continue; } catch { /* absent */ }
+    throw new Error('ffmpeg n\'a pas pu convertir cet avatar');
+  }
+}
+
 export async function extractThumbnail(input, output, atSeconds) {
   await run('ffmpeg', ['-hide_banner', '-nostdin', '-y', '-ss', String(Math.max(0, atSeconds)), '-i', input,
     '-frames:v', '1', '-update', '1', '-vf', 'scale=640:-2', '-q:v', '4', output], { timeoutMs: 120000 });
