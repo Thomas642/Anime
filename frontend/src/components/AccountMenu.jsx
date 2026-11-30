@@ -6,7 +6,11 @@ import { SEASON_LABEL, currentSeason } from './Seasonal.jsx';
 import Icon from './Icon.jsx';
 import Avatar from './Avatar.jsx';
 
-/** Pastille du compte connecte et menu (administration, mode gestion, mot de passe, deconnexion). */
+/**
+ * Pastille du compte connecte et menu (administration, mode gestion, mot de passe, deconnexion).
+ * Motif « disclosure » (bouton aria-expanded + liste de liens et boutons ordinaires, parcourue au Tab) :
+ * plus simple et plus juste que role="menu", qui promet une navigation aux fleches.
+ */
 export default function AccountMenu({ user, profiles = [], onLogout, onSwitchProfile }) {
   const [open, setOpen] = useState(false);
   const manage = useManage();
@@ -28,48 +32,48 @@ export default function AccountMenu({ user, profiles = [], onLogout, onSwitchPro
   return (
     <div className="account" ref={ref}>
       {isAdmin && manage && <span className="manage-flag">Gestion</span>}
-      <button className="avatar-btn" onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="menu" aria-label={`Compte : ${name}`}>
+      <button className="avatar-btn" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={`Compte : ${name}`}>
         <Avatar user={user} />
         <span className="avatar-name">{name}</span>
         <Icon name="chevronDown" size={16} />
       </button>
       {open && (
-        <div className="menu" role="menu">
+        <div className="menu">
           <div className="menu-head">
             <strong>{name}</strong>
             <span className="muted small">{user.is_profile ? 'Profil de la famille' : `@${user.username} · ${isAdmin ? 'Administrateur' : 'Spectateur'}`}</span>
           </div>
           {isAdmin && (
             <>
-              <button role="menuitemcheckbox" aria-checked={manage} className="menu-item" onClick={() => setManage(!manage)}>
+              <button aria-pressed={manage} className="menu-item" onClick={() => setManage(!manage)}>
                 <Icon name="upload" size={17} /> <span>Mode gestion</span>
                 <span className={`switch${manage ? ' on' : ''}`} aria-hidden="true" />
               </button>
-              <Link role="menuitem" className="menu-item" to="/admin" onClick={() => setOpen(false)}>
+              <Link className="menu-item" to="/admin" onClick={() => setOpen(false)}>
                 <Icon name="gauge" size={17} /> <span>Tableau de bord</span>
               </Link>
-              <Link role="menuitem" className="menu-item" to="/admin/comptes" onClick={() => setOpen(false)}>
+              <Link className="menu-item" to="/admin/comptes" onClick={() => setOpen(false)}>
                 <Icon name="users" size={17} /> <span>Comptes de la famille</span>
               </Link>
             </>
           )}
-          <button role="menuitemcheckbox" aria-checked={settings.seasonal !== false} className="menu-item" onClick={() => updateSettings({ seasonal: settings.seasonal === false })}>
+          <button aria-pressed={settings.seasonal !== false} className="menu-item" onClick={() => updateSettings({ seasonal: settings.seasonal === false })}>
             <Icon name="sparkle" size={17} />
             <span>Décor de saison<small className="menu-sub">{season ? `En ce moment : ${SEASON_LABEL[season]}` : 'Hors saison en ce moment'}</small></span>
             <span className={`switch${settings.seasonal !== false ? ' on' : ''}`} aria-hidden="true" />
           </button>
           {profiles.length > 1 && (
-            <button role="menuitem" className="menu-item" onClick={() => { setOpen(false); onSwitchProfile?.(); }}>
+            <button className="menu-item" onClick={() => { setOpen(false); onSwitchProfile?.(); }}>
               <Icon name="users" size={17} /> <span>Changer de profil</span>
             </button>
           )}
-          <Link role="menuitem" className="menu-item" to="/historique" onClick={() => setOpen(false)}>
+          <Link className="menu-item" to="/historique" onClick={() => setOpen(false)}>
             <Icon name="history" size={17} /> <span>Mon historique</span>
           </Link>
-          <Link role="menuitem" className="menu-item" to="/compte" onClick={() => setOpen(false)}>
+          <Link className="menu-item" to="/compte" onClick={() => setOpen(false)}>
             <Icon name="edit" size={17} /> <span>{user.is_profile ? 'Mon profil' : 'Mon compte et profils'}</span>
           </Link>
-          <button role="menuitem" className="menu-item danger" onClick={onLogout}>
+          <button className="menu-item danger" onClick={onLogout}>
             <Icon name="logout" size={17} /> <span>Déconnexion</span>
           </button>
         </div>

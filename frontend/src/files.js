@@ -106,10 +106,22 @@ export function friendlyError(err) {
 /** Variables CSS de la couleur d'ambiance d'une serie (null : couleurs du site). */
 export function accentStyle(hex) {
   if (!hex || !/^#[0-9a-f]{6}$/i.test(hex)) return undefined;
-  // Texte sur la couleur : blanc si le contraste atteint 4,5:1, sinon presque noir (couleurs claires : jaune...).
-  const lin = (c) => { const v = parseInt(c, 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
-  const lum = 0.2126 * lin(hex.slice(1, 3)) + 0.7152 * lin(hex.slice(3, 5)) + 0.0722 * lin(hex.slice(5, 7));
-  const onAccent = 1.05 / (lum + 0.05) >= 4.5 ? '#ffffff' : '#16121f';
+  // Texte pose sur le degrade --grad-warm, qui va de la couleur a un melange 60 % couleur / 40 % #ff8a5c :
+  // on teste blanc et presque noir sur les DEUX extremites et on garde celui dont le pire contraste est le meilleur.
+  const rgb = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
+  const lum = (c) => {
+    const f = (v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  };
+  const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const start = rgb(hex);
+  const warm = rgb('#ff8a5c');
+  const end = start.map((c, k) => Math.round(c * 0.6 + warm[k] * 0.4)); // = color-mix(in srgb, hex 60%, #ff8a5c)
+  const ends = [lum(start), lum(end)];
+  const dark = lum(rgb('#16121f'));
+  const whiteWorst = Math.min(...ends.map((l) => ratio(1, l)));
+  const darkWorst = Math.min(...ends.map((l) => ratio(dark, l)));
+  const onAccent = whiteWorst >= darkWorst ? '#ffffff' : '#16121f';
   return {
     '--accent': hex,
     '--on-accent': onAccent,
