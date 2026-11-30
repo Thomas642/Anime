@@ -46,7 +46,7 @@ async function start() {
     fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
     return r;
   };
-  return { db, server, mediaDir, call, download, close: () => { server.close(); db.close(); } };
+  return { app, db, server, mediaDir, call, download, close: () => { server.close(); db.close(); } };
 }
 
 const videoStream = async (file) => (await probe(file)).streams.find((s) => s.codec_type === 'video');
@@ -104,6 +104,34 @@ test('banniere animee : extrait automatique au milieu d un episode, video import
     const del = await t.call('DELETE', `/series/${s.id}/loop`);
     assert.equal(del.body.loop_url, null);
     assert.equal(fs.readdirSync(path.join(t.mediaDir, 'loops')).length, 0);
+  } finally {
+    t.close();
+  }
+});
+
+test('banniere animee automatique : creee pour les series sans banniere, jamais recreee apres un retrait', { skip }, async () => {
+  const ep = make('auto.mp4', ['-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24', '-t', '10', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p']);
+  const t = await start();
+  try {
+    const s = (await t.call('POST', '/series', { title: 'Auto' })).body;
+    const empty = (await t.call('POST', '/series', { title: 'Vide' })).body;
+    const buf = fs.readFileSync(ep);
+    const e = (await t.call('POST', `/series/${s.id}/episodes`, { filename: 'Auto - 01.mp4', size: buf.length, number: 1 })).body;
+    await t.call('PUT', `/episodes/${e.id}/upload?offset=0`, undefined, buf);
+
+    await t.app.locals.refreshLoops(); // ce que fait le serveur au demarrage
+    const after = (await t.call('GET', '/series')).body;
+    assert.match(after.find((x) => x.id === s.id).loop_url, /^\/api\/media\/loop\//);
+    assert.equal(after.find((x) => x.id === empty.id).loop_url, null); // aucun episode : rien a faire
+    assert.equal(after[0].loop_auto, undefined); // reglage interne non expose
+
+    // Retrait a la main : plus jamais recreee automatiquement.
+    await t.call('DELETE', `/series/${s.id}/loop`);
+    await t.app.locals.refreshLoops();
+    assert.equal((await t.call('GET', `/series/${s.id}`)).body.loop_url, null);
+    assert.equal(fs.readdirSync(path.join(t.mediaDir, 'loops')).length, 0);
+    // Une banniere creee a la main reactive le mode automatique (utile si elle est remplacee plus tard).
+    assert.equal((await t.call('POST', `/series/${s.id}/loop/auto`, {})).status, 200);
   } finally {
     t.close();
   }

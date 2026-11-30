@@ -99,7 +99,9 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     if (src) { try { if (await ffmpegAvailable()) accent = await dominantColor(path.join(mediaDir, src)); } catch { accent = null; } }
     db.prepare('UPDATE series SET accent = ? WHERE id = ?').run(accent, sid);
   }
-  const processor = createProcessor(db, { mediaDir, enabled: processing, onThumbnail: (sid) => refreshAccent(sid) });
+  const processor = createProcessor(db, {
+    mediaDir, enabled: processing, onThumbnail: (sid) => refreshAccent(sid), onDone: (sid) => queueAutoLoop(sid),
+  });
 
   function freeBytes() {
     try {
@@ -156,7 +158,7 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
   const seriesView = (s) => ({
     ...s, cover_file: undefined, has_custom_cover: !!s.cover_file, cover_url: coverUrl(s),
     banner_file: undefined, banner_url: s.banner_file ? `/api/media/banner/${s.id}?v=${version(s.banner_file)}` : null,
-    loop_file: undefined, loop_url: s.loop_file ? `/api/media/loop/${s.id}?v=${version(s.loop_file)}` : null,
+    loop_file: undefined, loop_auto: undefined, loop_url: s.loop_file ? `/api/media/loop/${s.id}?v=${version(s.loop_file)}` : null,
     genres: s.genres ? JSON.parse(s.genres) : [], season_names: s.season_names ? JSON.parse(s.season_names) : {},
     intro: s.intro_start !== null && s.intro_end !== null ? { start: s.intro_start, end: s.intro_end } : null,
     intro_start: undefined, intro_end: undefined,
@@ -839,8 +841,40 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
       throw httpError(422, `Conversion impossible : ${err.message}`);
     }
     removeFile(s.loop_file);
-    db.prepare('UPDATE series SET loop_file = ? WHERE id = ?').run(file, s.id);
+    db.prepare('UPDATE series SET loop_file = ?, loop_auto = 1 WHERE id = ?').run(file, s.id);
   }
+
+  // Banniere automatique : 6 s au milieu du premier episode lisible, pour chaque serie qui n'en a pas
+  // (sauf si un administrateur l'a retiree). Une conversion a la fois, en arriere-plan.
+  let loopChain = Promise.resolve();
+  function queueAutoLoop(sid) {
+    loopChain = loopChain.then(() => autoLoop(sid)).catch((err) => console.warn(`[banniere animee] serie ${sid} : ${err.message}`));
+    return loopChain;
+  }
+  async function autoLoop(sid) {
+    const s = getSeries(sid);
+    if (!s || s.loop_file || !s.loop_auto || !(await ffmpegAvailable())) return;
+    // Episode deja lisible par le navigateur : traitement termine (ou desactive), pas en cours de conversion.
+    const e = episodesOf(sid).find((x) => x.status === 'ready' && (!x.processing || x.processing === 'done'));
+    if (!e) return;
+    const duration = (e.media_info && Number(JSON.parse(e.media_info).duration)) || await durationOf(abs(e.video_file));
+    if (!duration) return;
+    const seconds = Math.min(LOOP_AUTO_SECONDS, duration);
+    const file = `loops/${crypto.randomUUID()}.mp4`;
+    try {
+      await makeHeroLoop(abs(e.video_file), abs(file), { start: Math.max(0, duration / 2 - seconds / 2), seconds });
+    } catch (err) {
+      removeFile(file);
+      throw err;
+    }
+    // Entre-temps : banniere creee a la main, retiree, ou serie supprimee -> on jette celle-ci.
+    const now = getSeries(sid);
+    if (!now || now.loop_file || !now.loop_auto) { removeFile(file); return; }
+    db.prepare('UPDATE series SET loop_file = ? WHERE id = ?').run(file, sid);
+  }
+  app.locals.refreshLoops = async () => {
+    for (const { id: sid } of db.prepare('SELECT id FROM series WHERE loop_file IS NULL AND loop_auto = 1').all()) await queueAutoLoop(sid);
+  };
 
   // Video courte importee : les 8 premieres secondes, sans le son.
   r.put('/series/:id/loop', async (req, res) => {
@@ -878,7 +912,8 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     const s = getSeries(id(req.params.id));
     if (!s) throw notFound('Serie');
     removeFile(s.loop_file);
-    db.prepare('UPDATE series SET loop_file = NULL WHERE id = ?').run(s.id);
+    // Retrait volontaire : la creation automatique ne la remettra pas.
+    db.prepare('UPDATE series SET loop_file = NULL, loop_auto = 0 WHERE id = ?').run(s.id);
     res.json(seriesView(getSeries(s.id)));
   });
 

@@ -111,7 +111,7 @@ export default function Series({ user }) {
           <HeroLoop src={series.loop_url} />
         </div>
         <div className="hero-shade" />
-        <div className="hero-controls"><MotionToggle /></div>
+        <div className="hero-controls"><MotionToggle show={!!series.loop_url} /></div>
         <div className="series-hero-inner">
           <BackLink />
           <div className="series-hero-body">
@@ -431,7 +431,9 @@ function LoopPanel({ series, onClose }) {
       </div>
       <p className="muted small">
         Une courte boucle vidéo, sans le son, joue derrière le titre sur l'accueil et sur cette page.
-        Elle ne se lance pas pour les personnes qui ont demandé moins d'animations, et un bouton pause est toujours affiché.
+        Elle est créée automatiquement (6 s au milieu du premier épisode) dès qu'un épisode est prêt ; tu peux la refaire
+        à partir d'un autre épisode, importer ta propre vidéo, ou la retirer (elle ne sera alors plus recréée).
+        Elle ne se lance pas pour les personnes qui ont demandé moins d'animations, et un bouton pause l'accompagne.
       </p>
       {series.loop_url && (
         <video className="loop-preview" src={series.loop_url} muted loop playsInline controls aria-label="Aperçu de la bannière animée" />

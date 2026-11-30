@@ -43,11 +43,12 @@ export function HeroLoop({ src, active = true }) {
 /**
  * Bouton pause des animations du heros (banniere animee, zoom lent de l'image, defilement du carrousel).
  * WCAG 2.2.2 : tout mouvement automatique de plus de 5 s doit pouvoir etre arrete. Choix memorise sur l'appareil.
+ * Affiche seulement quand une banniere animee est presente (`show`) : sans video, il semblait ne rien faire.
  */
-export function MotionToggle() {
+export function MotionToggle({ show = true }) {
   const motion = useMotionAllowed();
   const paused = useMotionPaused();
-  if (!motion) return null; // mouvement reduit : rien ne bouge, bouton inutile
+  if (!motion || !show) return null; // mouvement reduit ou rien d'anime : bouton inutile
   return (
     <button
       type="button"
