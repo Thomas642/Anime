@@ -6,6 +6,8 @@ const port = Number(process.env.PORT) || 3000;
 const app = createApp(db);
 app.locals.processor.resume();
 app.locals.refreshAccents().catch((err) => console.error('[couleurs]', err.message));
+// Bannieres animees manquantes (series deja importees avant cette fonction) : creees une par une en arriere-plan.
+app.locals.refreshLoops().catch((err) => console.error('[banniere animee]', err.message));
 const server = app.listen(port, () => {
   console.log(`API Animes sur le port ${port} (medias : ${process.env.MEDIA_DIR || 'data/media'})`);
 });

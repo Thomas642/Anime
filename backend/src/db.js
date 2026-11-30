@@ -49,6 +49,8 @@ function migrate(db) {
     ['series', 'title_native', 'TEXT'], ['series', 'title_romaji', 'TEXT'], ['series', 'banner_file', 'TEXT'],
     // Banniere animee : courte boucle video derriere le titre (heros de l'accueil et de la page serie).
     ['series', 'loop_file', 'TEXT'],
+    // 0 = banniere animee retiree a la main : plus jamais recreee automatiquement pour cette serie.
+    ['series', 'loop_auto', 'INTEGER NOT NULL DEFAULT 1'],
   ];
   for (const [table, col, type] of added) {
     if (!has(table, col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);

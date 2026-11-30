@@ -8,7 +8,7 @@ import { convert, extractStoryboard, extractSubtitle, extractThumbnail, ffmpegAv
 const LANGS = { fre: 'fr', fra: 'fr', fr: 'fr', eng: 'en', en: 'en', jpn: 'ja', ja: 'ja' };
 const LABELS = { fr: 'Français', en: 'English', ja: '日本語' };
 
-export function createProcessor(db, { mediaDir, enabled = process.env.VIDEO_PROCESSING !== 'off', log = console, onThumbnail } = {}) {
+export function createProcessor(db, { mediaDir, enabled = process.env.VIDEO_PROCESSING !== 'off', log = console, onThumbnail, onDone } = {}) {
   const abs = (rel) => path.join(mediaDir, rel);
   const queue = [];
   const live = new Map(); // episode -> progression en cours (0..1), lue par l'API
@@ -132,6 +132,8 @@ export function createProcessor(db, { mediaDir, enabled = process.env.VIDEO_PROC
       }
     }
     set(id, { processing: 'done', processing_progress: 1 });
+    // Episode pret a etre lu par le navigateur : la serie peut recevoir sa banniere animee automatique.
+    try { await onDone?.(e.series_id); } catch (err) { log.warn?.(`[traitement] apres episode ${id} : ${err.message}`); }
   }
 
   async function pump() {

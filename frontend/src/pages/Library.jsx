@@ -289,7 +289,7 @@ function HeroCarousel({ slides }) {
         </>
       )}
       <div className="hero-controls">
-        <MotionToggle />
+        <MotionToggle show={!!slides[index]?.series.loop_url} />
         {count > 1 && (
           <div className="car-dots" role="tablist" aria-label="Choisir une série">
             {slides.map((sl, i) => (
