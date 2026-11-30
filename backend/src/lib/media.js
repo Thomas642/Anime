@@ -137,6 +137,28 @@ export async function convert(input, output, p, onProgress) {
 }
 
 /** Extrait une image JPEG (largeur 640) a la position donnee, en secondes. */
+/**
+ * Reduit une image trop large (affiche, banniere, miniature importee) a maxWidth pixels, meme format.
+ * Renvoie le nouveau contenu, ou null si l'image est deja assez petite, illisible, ou si ffmpeg manque :
+ * dans ce cas l'appelant garde l'original (aucun envoi n'echoue a cause du redimensionnement).
+ */
+export async function shrinkImage(input, output, maxWidth) {
+  try {
+    const info = await probe(input);
+    const width = info.streams?.find((s) => s.codec_type === 'video')?.width;
+    if (!width || width <= maxWidth) return null;
+    // -2 : hauteur paire proportionnelle ; -q:v 3 : bonne qualite JPEG (ignore pour PNG, sans perte).
+    await run('ffmpeg', ['-hide_banner', '-nostdin', '-y', '-i', input, '-vf', `scale=${maxWidth}:-2`,
+      '-frames:v', '1', '-update', '1', '-q:v', '3', output], { timeoutMs: 60000 });
+    const out = fs.readFileSync(output);
+    return out.length > 0 ? out : null;
+  } catch {
+    return null;
+  } finally {
+    try { fs.unlinkSync(output); } catch { /* absent */ }
+  }
+}
+
 export async function extractThumbnail(input, output, atSeconds) {
   await run('ffmpeg', ['-hide_banner', '-nostdin', '-y', '-ss', String(Math.max(0, atSeconds)), '-i', input,
     '-frames:v', '1', '-update', '1', '-vf', 'scale=640:-2', '-q:v', '4', output], { timeoutMs: 120000 });

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { dominantColor, ffmpegAvailable, readableAccent } from '../src/lib/media.js';
+import { dominantColor, ffmpegAvailable, probe, readableAccent, shrinkImage } from '../src/lib/media.js';
 import { cleanDescription } from '../src/lib/anilist.js';
 
 const hue = (hex) => {
@@ -27,6 +27,27 @@ test('couleur d ambiance : teinte dominante, eclaircie pour le fond sombre', { s
   const gray = path.join(dir, 'gray.png');
   execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=gray:s=64x64', '-frames:v', '1', gray]);
   assert.equal(await dominantColor(gray), null);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('images importees : reduites a la largeur maximale, petites ou illisibles gardees', { skip: !(await ffmpegAvailable()) && 'ffmpeg absent' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shrink-'));
+  const big = path.join(dir, 'big.jpg');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1600x2400', '-frames:v', '1', big]);
+  const out = await shrinkImage(big, path.join(dir, 'out.jpg'), 600);
+  assert.ok(out && out.length > 0);
+  fs.writeFileSync(path.join(dir, 'check.jpg'), out);
+  const v = (await probe(path.join(dir, 'check.jpg'))).streams.find((s) => s.codec_type === 'video');
+  assert.deepEqual([v.width, v.height], [600, 900]);
+  assert.equal(fs.existsSync(path.join(dir, 'out.jpg')), false); // fichier temporaire supprime
+  // Deja assez petite : rien a faire.
+  const small = path.join(dir, 'small.png');
+  execFileSync('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:s=300x450', '-frames:v', '1', small]);
+  assert.equal(await shrinkImage(small, path.join(dir, 'o.png'), 600), null);
+  // Contenu illisible : null, sans exception.
+  const junk = path.join(dir, 'junk.jpg');
+  fs.writeFileSync(junk, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
+  assert.equal(await shrinkImage(junk, path.join(dir, 'o2.jpg'), 600), null);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { api, onUnauthorized } from './api.js';
 import { clearProgress, loadProgress } from './progress.js';
 import { setManage } from './manage.js';
 import { initSettings, useSettings } from './settings.js';
+import { interceptLinks } from './transition.js';
 import Seasonal, { currentSeason } from './components/Seasonal.jsx';
 import UploadTray from './components/UploadTray.jsx';
 import AccountMenu from './components/AccountMenu.jsx';
@@ -105,13 +106,27 @@ function BootError({ error, onRetry }) {
 
 function Shell({ user, profiles, onLogout, onSwitchProfile }) {
   const location = useLocation();
+  const navigate = useNavigate();
+  const mainRef = useRef(null);
+  const prevPath = useRef(null);
   const [scrolled, setScrolled] = useState(false);
   const isAdmin = user.role === 'admin';
   const settings = useSettings();
   const season = currentSeason();
   // Decor de saison : jamais pendant la lecture d'un episode.
   const showSeason = settings.seasonal !== false && !location.pathname.startsWith('/regarder');
-  useEffect(() => { window.scrollTo(0, 0); }, [location.pathname]);
+  // Nouvelle page : retour en haut immediat (sinon scroll-behavior: smooth fait defiler toute la page),
+  // puis focus clavier et lecteur d'ecran sur le contenu (sauf au premier affichage).
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    // Comparaison avec la page precedente (et non un simple drapeau « premier rendu ») : le double appel
+    // des effets du mode strict de React ne doit pas voler le focus au chargement.
+    const prev = prevPath.current;
+    prevPath.current = location.pathname;
+    if (prev !== null && prev !== location.pathname) mainRef.current?.focus({ preventScroll: true });
+  }, [location.pathname]);
+  // Liens internes : fondu enchaine entre les pages (View Transitions API, si disponible).
+  useEffect(() => interceptLinks(navigate), [navigate]);
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
     onScroll();
@@ -121,11 +136,12 @@ function Shell({ user, profiles, onLogout, onSwitchProfile }) {
 
   return (
     <div className="layout">
+      <a href="#contenu" className="skip-link">Aller au contenu</a>
       <header className={`topbar${scrolled ? ' scrolled' : ''}`}>
         <Link to="/" className="brand" aria-label="Accueil"><Logo size={34} /></Link>
         <AccountMenu user={user} profiles={profiles} onLogout={onLogout} onSwitchProfile={onSwitchProfile} />
       </header>
-      <main className="page" key={location.pathname}>
+      <main id="contenu" tabIndex={-1} ref={mainRef} className="page" key={location.pathname}>
         <Routes>
           <Route path="/" element={<Library user={user} />} />
           <Route path="/serie/:id" element={<Series user={user} />} />

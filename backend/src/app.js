@@ -9,7 +9,7 @@ import {
 } from './lib/auth.js';
 import { SUBTITLE_EXTENSIONS, toWebVtt } from './lib/subtitles.js';
 import { createProcessor } from './lib/processor.js';
-import { dominantColor, ffmpegAvailable } from './lib/media.js';
+import { dominantColor, ffmpegAvailable, shrinkImage } from './lib/media.js';
 import { downloadImage, getAnime, searchAnime } from './lib/anilist.js';
 
 // Formats video acceptes et type MIME annonce au navigateur. Le MP4 (H.264 + AAC) est le plus
@@ -174,11 +174,17 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     return Buffer.concat(chunks);
   }
 
-  function saveImage(buf) {
+  // Largeurs maximales enregistrees : une affiche s'affiche au plus sur ~220 px (x2 pour les ecrans haute densite),
+  // une banniere en pleine largeur. Les images plus larges sont reduites (meme format), les autres gardees telles quelles.
+  const IMAGE_MAX_WIDTH = { cover: 600, banner: 1920, thumb: 640 };
+
+  async function saveImage(buf, kind = 'cover') {
     const t = imageType(buf);
     if (!t) throw httpError(400, 'Image non reconnue (JPEG, PNG ou WebP attendu)');
     const file = `images/${crypto.randomUUID()}.${t.ext}`;
     fs.writeFileSync(abs(file), buf);
+    const smaller = await shrinkImage(abs(file), abs(`${file}.tmp.${t.ext}`), IMAGE_MAX_WIDTH[kind]);
+    if (smaller && smaller.length < buf.length) fs.writeFileSync(abs(file), smaller);
     return file;
   }
 
@@ -664,12 +670,12 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     const fields = { anilist_id: a.id, genres: JSON.stringify(a.genres), year: a.year, title_native: a.native || null, title_romaji: a.romaji || null };
     if (req.body?.description && a.description) fields.description = a.description;
     if (req.body?.banner && a.banner) {
-      const file = saveImage(await downloadImage(a.banner));
+      const file = await saveImage(await downloadImage(a.banner), 'banner');
       removeFile(s.banner_file);
       fields.banner_file = file;
     }
     if (req.body?.cover && a.cover) {
-      const file = saveImage(await downloadImage(a.cover));
+      const file = await saveImage(await downloadImage(a.cover), 'cover');
       removeFile(s.cover_file);
       fields.cover_file = file;
     }
@@ -721,7 +727,7 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
   r.put('/series/:id/cover', async (req, res) => {
     const s = getSeries(id(req.params.id));
     if (!s) throw notFound('Serie');
-    const file = saveImage(await readBody(req, MAX_COVER_BYTES));
+    const file = await saveImage(await readBody(req, MAX_COVER_BYTES), 'cover');
     removeFile(s.cover_file);
     db.prepare('UPDATE series SET cover_file = ? WHERE id = ?').run(file, s.id);
     await refreshAccent(s.id, { force: true });
@@ -823,7 +829,7 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
   r.put('/episodes/:id/thumbnail', async (req, res) => {
     const e = getEpisode(id(req.params.id));
     if (!e) throw notFound('Episode');
-    const file = saveImage(await readBody(req, MAX_THUMB_BYTES));
+    const file = await saveImage(await readBody(req, MAX_THUMB_BYTES), 'thumb');
     removeFile(e.thumb_file);
     db.prepare('UPDATE episode SET thumb_file = ? WHERE id = ?').run(file, e.id);
     res.json(episodeView(getEpisode(e.id)));

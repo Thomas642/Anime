@@ -57,14 +57,15 @@ export default function Library({ user }) {
 
   return (
     <>
-      {featured && !adding && <HeroCarousel slides={pickSlides(series, recent)} hello={`${greeting()} ${firstName}`} />}
+      {featured && !adding && <HeroCarousel slides={pickSlides(series, recent)} />}
 
       {adding && <NewSeries onClose={() => setAdding(false)} />}
 
       <section className="finder" aria-label="Rechercher une série">
         <div className="search-box">
           <Icon name="search" size={18} />
-          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Rechercher une série (titre, romaji, japonais)…" aria-label="Rechercher une série" />
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Rechercher une série…" aria-label="Rechercher une série" aria-describedby="search-hint" />
+          <span id="search-hint" className="sr-only">Par titre français, romaji ou japonais</span>
           {q && <button className="icon-btn ghost" onClick={() => setQ('')} aria-label="Effacer la recherche"><Icon name="close" size={16} /></button>}
         </div>
         {genres.length > 0 && (
@@ -188,6 +189,8 @@ function PosterCard({ s }) {
         <span className="poster-hover"><span className="poster-play"><Icon name="play" size={22} /></span></span>
         {s.new_count > 0 && <span className="badge-new on-poster">{s.new_count} nouveau{s.new_count > 1 ? 'x' : ''}</span>}
         {s.in_list && <span className="list-flag" title="Dans ma liste"><Icon name="bookmarkOn" size={14} /></span>}
+        {/* Affiche importee : titre japonais vertical au survol (l'affiche generee l'ecrit deja) */}
+        {s.title_native && s.cover_url && <span className="poster-tate" lang="ja" aria-hidden="true">{s.title_native}</span>}
       </div>
       <strong>{s.title}</strong>
       <span className="muted small">
@@ -240,7 +243,7 @@ const SLIDE_MS = 8000;
 const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 /** Carrousel de l'accueil : defilement automatique (pause au survol, au focus et si l'onglet est cache). */
-function HeroCarousel({ slides, hello }) {
+function HeroCarousel({ slides }) {
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const touch = useRef(null);
@@ -273,7 +276,7 @@ function HeroCarousel({ slides, hello }) {
       }}
     >
       {slides.map((sl, i) => (
-        <Slide key={sl.series.id} {...sl} hello={hello} active={i === index} label={`${i + 1} sur ${count}`} />
+        <Slide key={sl.series.id} {...sl} active={i === index} label={`${i + 1} sur ${count}`} />
       ))}
       {count > 1 && (
         <>
@@ -293,7 +296,7 @@ function HeroCarousel({ slides, hello }) {
   );
 }
 
-function Slide({ series, recent, hello, active, label }) {
+function Slide({ series, recent, active, label }) {
   // Fond : miniature 16:9 de l'episode en cours, sinon (sans affiche importee) la premiere miniature, nette ;
   // une affiche importee (format portrait) est floutee.
   const bg = recent?.thumb || (!series.has_custom_cover ? series.cover_url : null);
@@ -308,7 +311,6 @@ function Slide({ series, recent, hello, active, label }) {
       </div>
       <div className="hero-shade" />
       <div className="hero-content">
-        <span className="hello">{hello}</span>
         <span className="eyebrow">{eyebrow}</span>
         <h1>{series.title}</h1>
         {(series.year || series.genres?.length > 0) && (
