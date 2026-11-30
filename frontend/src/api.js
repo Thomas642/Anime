@@ -80,6 +80,16 @@ export const api = {
   post: (p, b) => mutate('POST', p, b ?? {}),
   put: (p, b) => mutate('PUT', p, b),
   del: (p) => mutate('DELETE', p),
+  /** Envoi d'un fichier brut (video courte, GIF) : corps binaire, reponse JSON, cache invalide. */
+  putFile: async (path, file) => {
+    const res = await fetch(`/api${path}`, {
+      method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw errorFromResponse(res.status, data, parseRetryAfter(res.headers.get('Retry-After')));
+    invalidate();
+    return data;
+  },
   subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
   invalidate,
   clear: () => cache.clear(),
