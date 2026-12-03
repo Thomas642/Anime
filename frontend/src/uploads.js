@@ -47,7 +47,7 @@ function sendChunk(job, offset, blob) {
       watchdog = setTimeout(() => { stalled = true; xhr.abort(); }, STALL_MS);
     };
     const done = () => clearTimeout(watchdog);
-    xhr.upload.onprogress = (e) => { arm(); update(job, { sent: offset + e.loaded }); };
+    xhr.upload.onprogress = (e) => { arm(); update(job, { sent: offset + e.loaded, ...measureRate(job, offset + e.loaded) }); };
     // Fin de l'envoi du corps : on laisse au serveur le temps de repondre (ecriture sur disque).
     xhr.upload.onload = () => arm();
     xhr.onload = () => {
@@ -66,6 +66,17 @@ function sendChunk(job, offset, blob) {
     arm();
     xhr.send(blob);
   });
+}
+
+// Debit (octets/s) : moyenne glissante sur des fenetres d'au moins 1 s, pour un temps restant stable.
+function measureRate(job, sent) {
+  const now = performance.now();
+  if (!job.sample || sent < job.sample.bytes) { job.sample = { t: now, bytes: sent }; return {}; }
+  const dt = (now - job.sample.t) / 1000;
+  if (dt < 1) return {};
+  const instant = (sent - job.sample.bytes) / dt;
+  job.sample = { t: now, bytes: sent };
+  return { rate: job.rate ? job.rate * 0.7 + instant * 0.3 : instant };
 }
 
 const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
@@ -102,7 +113,8 @@ async function runJob(job) {
       if (err.status === 429 && rateLimitWaits < MAX_RATE_LIMIT_WAITS) {
         rateLimitWaits += 1;
         const seconds = Math.min(600, err.retryAfter ?? DEFAULT_RATE_LIMIT_WAIT_S * Math.min(rateLimitWaits, 5));
-        update(job, { state: 'retrying', error: `Limite de requêtes du proxy atteinte, reprise dans ${seconds} s…`, sent: received });
+        job.sample = null;
+        update(job, { state: 'retrying', error: `Limite de requêtes du proxy atteinte, reprise dans ${seconds} s…`, sent: received, rate: null });
         await wait(seconds * 1000);
         if (job.cancelled) return;
         continue;
@@ -113,12 +125,13 @@ async function runJob(job) {
       }
       retries += 1;
       if (err.network) chunkSize = Math.max(SMALL_CHUNK, Math.floor(chunkSize / 2 / MB) * MB);
-      update(job, { state: 'retrying', error: `${err.message}, nouvel essai…`, sent: received });
+      job.sample = null;
+      update(job, { state: 'retrying', error: `${err.message}, nouvel essai…`, sent: received, rate: null });
       await wait(Math.min(30000, 1000 * 2 ** retries));
       // Le serveur a peut-etre recu une partie du morceau : la reponse 409 donnera la bonne position.
     }
   }
-  update(job, { state: 'done', received: job.size, sent: job.size });
+  update(job, { state: 'done', received: job.size, sent: job.size, rate: null });
   api.invalidate();
   // Le panneau disparait quelques secondes apres la fin du dernier envoi.
   setTimeout(() => { if (!hasActiveUploads()) clearFinished(); }, 8000);

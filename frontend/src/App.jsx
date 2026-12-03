@@ -10,6 +10,7 @@ import UploadTray from './components/UploadTray.jsx';
 import AccountMenu from './components/AccountMenu.jsx';
 import Logo from './components/Logo.jsx';
 import Splash from './components/Splash.jsx';
+import { DialogHost } from './components/Dialog.jsx';
 import Login from './pages/Login.jsx';
 import Library from './pages/Library.jsx';
 import Series from './pages/Series.jsx';
@@ -113,8 +114,8 @@ function Shell({ user, profiles, onLogout, onSwitchProfile }) {
   const isAdmin = user.role === 'admin';
   const settings = useSettings();
   const season = currentSeason();
-  // Decor de saison : jamais pendant la lecture d'un episode.
-  const showSeason = settings.seasonal !== false && !location.pathname.startsWith('/regarder');
+  // Decor de saison : jamais pendant la lecture d'un episode, ni sur les pages d'administration (chiffres lisibles).
+  const showSeason = settings.seasonal !== false && !location.pathname.startsWith('/regarder') && !location.pathname.startsWith('/admin');
   // Nouvelle page : retour en haut immediat (sinon scroll-behavior: smooth fait defiler toute la page),
   // puis focus clavier et lecteur d'ecran sur le contenu (sauf au premier affichage).
   useEffect(() => {
@@ -158,6 +159,7 @@ function Shell({ user, profiles, onLogout, onSwitchProfile }) {
         <span>Pour regarder ensemble, en VOSTFR.</span>
       </footer>
       {isAdmin && <UploadTray />}
+      <DialogHost />
       {showSeason && <Seasonal season={season} />}
     </div>
   );

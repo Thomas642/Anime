@@ -49,6 +49,12 @@ de passe généré à transmettre, changement de rôle, nouveau mot de passe, d�
 suppression. Le dernier administrateur actif ne peut être ni rétrogradé, ni désactivé, ni supprimé. Chacun peut
 changer son mot de passe dans **Mon mot de passe**.
 
+Pour chaque compte, la page affiche la dernière connexion, la dernière activité, le dernier visionnage, les profils
+du compte et le nombre d'**appareils connectés**. Le bouton « N appareils » liste chaque appareil (navigateur et
+système lus dans l'en-tête `User-Agent`, date de connexion, dernière activité) et permet d'en déconnecter un, ou tous
+(`GET` / `DELETE /api/users/:id/sessions[/:sid]`). La session en cours ne peut pas être fermée ainsi. Dernière
+connexion et appareils ne sont enregistrés qu'à partir de cette version.
+
 La progression de lecture (reprise, épisodes vus, « Continuer à regarder ») est enregistrée **par compte sur le
 serveur** : elle suit la personne d'un appareil à l'autre.
 
@@ -150,6 +156,24 @@ Menu du compte > **Tableau de bord** (`/admin`), actualisé toutes les 10 second
   après chaque mise à jour.
 - **Serveur** : mémoire vive, charge, durée depuis le démarrage, disponibilité de ffmpeg. Le conteneur lit ces valeurs
   dans le noyau partagé : elles concernent tout le VPS.
+- **Statistiques par période** : 7 jours, 30 jours ou tout (`GET /api/admin/overview?days=7|30|0`, choix mémorisé dans
+  le navigateur), et graphique du temps regardé par jour sur 30 jours. Le détail par jour (table `watch_daily`) n'existe
+  qu'à partir de cette version ; « Tout » compte aussi le visionnage d'avant.
+- **Conversion en échec** : bouton « Relancer ».
+- **Sauvegardes de la base** : date et taille de la dernière, bouton « Sauvegarder maintenant »
+  (`POST /api/admin/backup`, dans `/data/backups`, les 10 plus récentes gardées), alerte si aucune depuis 7 jours.
+  Les vidéos ne sont pas incluses.
+- **Journal d'administration** : chaque modification réussie d'un administrateur (séries, épisodes, sous-titres,
+  comptes, appareils, nettoyages, sauvegardes), avec la cible, l'auteur et l'heure (`GET /api/admin/log`, 2000
+  dernières entrées gardées).
+- **Épisodes sans sous-titres** regroupés par série.
+
+### Actions groupées (mode gestion)
+
+Sur la page d'une série, chaque épisode a une case à cocher. Dès qu'un épisode est coché, une barre en bas de la
+liste propose : changer la saison, déplacer vers une autre série, supprimer (`POST /api/episodes/bulk`). Les
+confirmations et messages d'administration s'affichent dans des boîtes au style du site ; le panneau d'envoi affiche
+le débit et le temps restant.
 
 ### Profils, avatars, historique
 

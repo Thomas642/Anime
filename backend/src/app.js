@@ -277,6 +277,92 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     return auth.requireAdmin(req, res, next);
   });
   const isAdmin = (req) => req.user.role === 'admin';
+
+  // ---------- Journal d'administration ----------
+  // Chaque modification reussie d'un administrateur est notee avec un libelle lisible. La cible (titre, nom)
+  // est lue AVANT la requete, pour qu'une suppression garde le nom de ce qui a ete supprime.
+  const LOG_KEEP = 2000;
+  const seriesName = (sid) => db.prepare('SELECT title FROM series WHERE id = ?').get(sid)?.title ?? `Série ${sid}`;
+  const episodeName = (eid) => {
+    const e = db.prepare('SELECT e.number, e.season, s.title FROM episode e JOIN series s ON s.id = e.series_id WHERE e.id = ?').get(eid);
+    if (!e) return `Épisode ${eid}`;
+    const num = e.number === null || e.number === undefined ? '' : ` ${String(e.number).replace('.', ',')}`;
+    return `${e.title} · ${e.season > 1 ? `saison ${e.season}, ` : ''}épisode${num}`;
+  };
+  const accountName = (uid) => {
+    const u = db.prepare('SELECT username, display_name FROM app_user WHERE id = ?').get(uid);
+    return u ? (u.display_name ? `${u.display_name} (@${u.username})` : `@${u.username}`) : `Compte ${uid}`;
+  };
+  const subtitleName = (sid) => {
+    const s = db.prepare('SELECT label, episode_id FROM subtitle WHERE id = ?').get(sid);
+    return s ? `${s.label} — ${episodeName(s.episode_id)}` : `Piste ${sid}`;
+  };
+  // [methode, motif, action, cible(params, body)]
+  const LOG_RULES = [
+    ['POST', /^\/series$/, 'Série créée', (p, b) => b.title],
+    ['PUT', /^\/series\/(\d+)$/, 'Série modifiée', (p) => seriesName(p[1])],
+    ['DELETE', /^\/series\/(\d+)$/, 'Série supprimée', (p) => seriesName(p[1])],
+    ['PUT', /^\/series\/(\d+)\/cover$/, 'Affiche changée', (p) => seriesName(p[1])],
+    ['DELETE', /^\/series\/(\d+)\/cover$/, 'Affiche retirée', (p) => seriesName(p[1])],
+    ['DELETE', /^\/series\/(\d+)\/banner$/, 'Bannière retirée', (p) => seriesName(p[1])],
+    ['POST', /^\/series\/(\d+)\/anilist$/, 'Fiche AniList importée', (p) => seriesName(p[1])],
+    ['PUT', /^\/series\/(\d+)\/intro$/, 'Générique réglé (série)', (p) => seriesName(p[1])],
+    ['PUT', /^\/series\/(\d+)\/order$/, 'Ordre des épisodes changé', (p) => seriesName(p[1])],
+    ['PUT', /^\/series\/(\d+)\/loop$/, 'Bannière animée importée', (p) => seriesName(p[1])],
+    ['POST', /^\/series\/(\d+)\/loop\/auto$/, 'Bannière animée recréée', (p) => seriesName(p[1])],
+    ['DELETE', /^\/series\/(\d+)\/loop$/, 'Bannière animée retirée', (p) => seriesName(p[1])],
+    ['POST', /^\/series\/(\d+)\/episodes$/, 'Épisode importé', (p, b) => `${seriesName(p[1])} · ${b.filename || ''}`],
+    ['PUT', /^\/episodes\/(\d+)$/, 'Épisode modifié', (p) => episodeName(p[1])],
+    ['DELETE', /^\/episodes\/(\d+)$/, 'Épisode supprimé', (p) => episodeName(p[1])],
+    ['PUT', /^\/episodes\/(\d+)\/intro$/, 'Générique réglé (épisode)', (p) => episodeName(p[1])],
+    ['POST', /^\/episodes\/(\d+)\/process$/, 'Conversion relancée', (p) => episodeName(p[1])],
+    ['POST', /^\/episodes\/(\d+)\/subtitles$/, 'Sous-titres ajoutés', (p, b) => `${episodeName(p[1])} · ${b.filename || ''}`],
+    ['PUT', /^\/subtitles\/(\d+)$/, 'Piste de sous-titres modifiée', (p) => subtitleName(p[1])],
+    ['DELETE', /^\/subtitles\/(\d+)$/, 'Piste de sous-titres supprimée', (p) => subtitleName(p[1])],
+    ['POST', /^\/episodes\/bulk$/, null, () => null], // libelle calcule par la route (res.locals.log)
+    ['POST', /^\/users$/, 'Compte créé', (p, b) => `@${b.username}`],
+    ['PUT', /^\/users\/(\d+)$/, 'Compte modifié', (p) => accountName(p[1])],
+    ['DELETE', /^\/users\/(\d+)$/, 'Compte supprimé', (p) => accountName(p[1])],
+    ['DELETE', /^\/users\/(\d+)\/sessions$/, 'Appareils déconnectés', (p) => accountName(p[1])],
+    ['DELETE', /^\/users\/(\d+)\/sessions\/\d+$/, 'Appareil déconnecté', (p) => accountName(p[1])],
+    ['DELETE', /^\/admin\/incomplete$/, 'Envois incomplets nettoyés', () => null],
+    ['POST', /^\/admin\/backup$/, 'Sauvegarde de la base', () => null],
+  ];
+  function userChanges(b) {
+    const parts = [];
+    if (b.role) parts.push(`rôle : ${b.role === 'admin' ? 'administrateur' : 'spectateur'}`);
+    if ('disabled' in b) parts.push(b.disabled ? 'désactivé' : 'réactivé');
+    if (b.password) parts.push('nouveau mot de passe');
+    if ('display_name' in b && !b.role && !b.password && !('disabled' in b)) parts.push('nom affiché');
+    return parts.join(', ') || null;
+  }
+  r.use((req, res, next) => {
+    if (!isAdmin(req) || req.method === 'GET') return next();
+    const rule = LOG_RULES.find(([m, re]) => m === req.method && re.test(req.path));
+    if (!rule) return next();
+    const [, re, action, targetOf] = rule;
+    let target = null;
+    try { target = targetOf(req.path.match(re), req.body || {}); } catch { /* cible introuvable : entree sans cible */ }
+    const detail = /^\/users\/\d+$/.test(req.path) && req.method === 'PUT' ? userChanges(req.body || {}) : null;
+    res.on('finish', () => {
+      if (res.statusCode >= 400) return;
+      const custom = res.locals.log;
+      try {
+        db.prepare('INSERT INTO admin_log (user_id, user_name, action, target, detail) VALUES (?, ?, ?, ?, ?)')
+          .run(req.user.id, req.user.display_name || req.user.username, custom?.action || action || `${req.method} ${req.path}`,
+            custom?.target ?? (target ? String(target).slice(0, 300) : null), custom?.detail ?? detail);
+        db.prepare('DELETE FROM admin_log WHERE id <= (SELECT id FROM admin_log ORDER BY id DESC LIMIT 1 OFFSET ?)').run(LOG_KEEP);
+      } catch (err) { console.error('[journal]', err.message); }
+    });
+    next();
+  });
+  r.get('/admin/log', (req, res) => {
+    const limit = Math.max(1, Math.min(200, Number(req.query.limit) || 30));
+    const before = Number(req.query.before) || Number.MAX_SAFE_INTEGER;
+    const rows = db.prepare('SELECT * FROM admin_log WHERE id < ? ORDER BY id DESC LIMIT ?').all(before, limit + 1);
+    res.json({ entries: rows.slice(0, limit), more: rows.length > limit });
+  });
+
   // Ce qu'un spectateur voit d'un episode : pas de details techniques ni de nom de fichier.
   const viewFor = (req, e, series) => {
     const v = episodeView(e, { user: req.user, series });
@@ -493,6 +579,12 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
       ON CONFLICT(user_id, episode_id) DO UPDATE SET pos = excluded.pos, dur = excluded.dur, watched = excluded.watched,
         seconds_watched = seconds_watched + excluded.seconds_watched, completions = completions + excluded.completions, updated_at = excluded.updated_at`)
       .run({ u: req.user.id, e: e.id, pos: watched ? 0 : Math.floor(pos), dur: Math.floor(dur), w: watched || prev?.watched ? 1 : 0, delta, done: finishedNow && !prev?.watched ? 1 : 0 });
+    const done = finishedNow && !prev?.watched ? 1 : 0;
+    if (delta > 0 || done) {
+      db.prepare(`INSERT INTO watch_daily (user_id, episode_id, day, seconds, completions) VALUES (?, ?, date('now'), ?, ?)
+        ON CONFLICT(user_id, episode_id, day) DO UPDATE SET seconds = seconds + excluded.seconds, completions = completions + excluded.completions`)
+        .run(req.user.id, e.id, delta, done);
+    }
     res.status(204).end();
   });
 
@@ -502,11 +594,20 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
   });
 
   // ---------- Comptes (administrateurs) ----------
-  const listUsers = () => db.prepare(`SELECT u.id, u.username, u.display_name, u.role, u.disabled, u.created_at, u.avatar,
-      (SELECT MAX(updated_at) FROM watch_progress p WHERE p.user_id = u.id OR p.user_id IN (SELECT id FROM app_user c WHERE c.parent_id = u.id)) AS last_watch,
-      (SELECT COUNT(*) FROM app_user c WHERE c.parent_id = u.id) AS profile_count
-    FROM app_user u WHERE u.parent_id IS NULL ORDER BY u.role, u.username COLLATE NOCASE`).all()
-    .map((u) => ({ ...u, disabled: !!u.disabled, avatar: u.avatar ? JSON.parse(u.avatar) : null }));
+  const listUsers = () => {
+    const profiles = db.prepare(`SELECT c.id, c.parent_id, c.display_name, c.avatar, c.created_at,
+        (SELECT MAX(updated_at) FROM watch_progress p WHERE p.user_id = c.id) AS last_watch,
+        (SELECT COALESCE(SUM(seconds_watched), 0) FROM watch_progress p WHERE p.user_id = c.id) AS seconds
+      FROM app_user c WHERE c.parent_id IS NOT NULL ORDER BY c.id`).all()
+      .map((p) => ({ ...p, avatar: p.avatar ? JSON.parse(p.avatar) : null }));
+    return db.prepare(`SELECT u.id, u.username, u.display_name, u.role, u.disabled, u.created_at, u.avatar, u.last_login_at,
+        (SELECT MAX(updated_at) FROM watch_progress p WHERE p.user_id = u.id OR p.user_id IN (SELECT id FROM app_user c WHERE c.parent_id = u.id)) AS last_watch,
+        (SELECT MAX(last_seen_at) FROM auth_session s WHERE s.user_id = u.id) AS last_seen_at,
+        (SELECT COUNT(*) FROM auth_session s WHERE s.user_id = u.id AND s.expires_at > datetime('now')) AS session_count,
+        (SELECT COUNT(*) FROM app_user c WHERE c.parent_id = u.id) AS profile_count
+      FROM app_user u WHERE u.parent_id IS NULL ORDER BY u.role, u.username COLLATE NOCASE`).all()
+      .map((u) => ({ ...u, disabled: !!u.disabled, avatar: u.avatar ? JSON.parse(u.avatar) : null, profiles: profiles.filter((p) => p.parent_id === u.id) }));
+  };
   const activeAdmins = () => db.prepare("SELECT COUNT(*) AS n FROM app_user WHERE role = 'admin' AND disabled = 0 AND parent_id IS NULL").get().n;
   const getUser = (uid) => db.prepare('SELECT * FROM app_user WHERE id = ? AND parent_id IS NULL').get(uid);
   const displayName = (v) => text(v, { field: 'Nom affiché', max: 60 });
@@ -516,6 +617,33 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
   };
 
   r.get('/users', (req, res) => res.json(listUsers()));
+
+  // Appareils connectes d'un compte (sessions), et deconnexion a distance.
+  const sessionsOf = (uid, currentId) => db.prepare(`SELECT rowid AS id, created_at, last_seen_at, expires_at, persistent, user_agent
+      FROM auth_session WHERE user_id = ? AND expires_at > datetime('now') ORDER BY COALESCE(last_seen_at, created_at) DESC`).all(uid)
+    .map((x) => ({ ...x, persistent: !!x.persistent, current: x.id === currentId }));
+  const currentSessionId = (req) => req.user.session_id;
+  r.get('/users/:id/sessions', (req, res) => {
+    const u = getUser(id(req.params.id));
+    if (!u) throw notFound('Compte');
+    res.json(sessionsOf(u.id, currentSessionId(req)));
+  });
+  // Toutes les sessions du compte (sauf celle en cours, si c'est le sien).
+  r.delete('/users/:id/sessions', (req, res) => {
+    const u = getUser(id(req.params.id));
+    if (!u) throw notFound('Compte');
+    const info = db.prepare('DELETE FROM auth_session WHERE user_id = ? AND rowid != ?').run(u.id, currentSessionId(req) ?? -1);
+    res.json({ deleted: info.changes });
+  });
+  r.delete('/users/:id/sessions/:sid', (req, res) => {
+    const u = getUser(id(req.params.id));
+    if (!u) throw notFound('Compte');
+    const sid = id(req.params.sid);
+    if (sid === currentSessionId(req)) throw httpError(409, 'C\'est la session en cours : utilise « Déconnexion »');
+    const info = db.prepare('DELETE FROM auth_session WHERE user_id = ? AND rowid = ?').run(u.id, sid);
+    if (!info.changes) throw notFound('Session');
+    res.status(204).end();
+  });
 
   // Nettoyage : episodes dont l'envoi s'est arrete depuis plus de N heures (24 par defaut), fichiers partiels compris.
   r.delete('/admin/incomplete', (req, res) => {
@@ -551,7 +679,70 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     return { total, available: os.freemem() };
   }
 
+  // Sauvegardes de la base : meme dossier que deploy/backup.sh (/data/backups dans le conteneur).
+  const backupDir = process.env.BACKUP_DIR || (db.name && db.name !== ':memory:' ? path.join(path.dirname(db.name), 'backups') : null);
+  const BACKUPS_KEPT = 10;
+  function listBackups() {
+    if (!backupDir) return [];
+    try {
+      return fs.readdirSync(backupDir).filter((f) => f.endsWith('.db')).map((f) => {
+        const st = fs.statSync(path.join(backupDir, f));
+        return { name: f, size: st.size, created_at: st.mtime.toISOString() };
+      }).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    } catch { return []; }
+  }
+  r.post('/admin/backup', async (req, res) => {
+    if (!backupDir) throw httpError(503, 'Sauvegarde indisponible (base en mémoire)');
+    fs.mkdirSync(backupDir, { recursive: true });
+    const name = `cals-${new Date().toISOString().replace(/[:.]/g, '-')}.db`;
+    await db.backup(path.join(backupDir, name));
+    // Seules les plus recentes sont gardees sur le serveur (deploy/backup.sh en copie aussi sur l'hote).
+    for (const old of listBackups().slice(BACKUPS_KEPT)) fs.rmSync(path.join(backupDir, old.name), { force: true });
+    res.status(201).json(listBackups()[0]);
+  });
+
+  // Statistiques de visionnage : tout (cumul) ou sur les N derniers jours (table watch_daily).
+  function viewingStats(days) {
+    if (!days) {
+      return {
+        by_user: db.prepare(`SELECT u.id, u.username, u.display_name, u.avatar,
+            COALESCE(SUM(p.seconds_watched), 0) AS seconds, COALESCE(SUM(p.completions), 0) AS completed,
+            COUNT(p.episode_id) AS started, MAX(p.updated_at) AS last_watch
+          FROM app_user u LEFT JOIN watch_progress p ON p.user_id = u.id
+          GROUP BY u.id ORDER BY seconds DESC, u.username COLLATE NOCASE`).all(),
+        top_episodes: db.prepare(`SELECT e.id, e.number, e.season, e.series_id, s.title AS series_title,
+            COUNT(DISTINCT CASE WHEN p.completions > 0 OR p.seconds_watched >= 60 THEN p.user_id END) AS viewers,
+            COALESCE(SUM(p.completions), 0) AS completions, COALESCE(SUM(p.seconds_watched), 0) AS seconds
+          FROM watch_progress p JOIN episode e ON e.id = p.episode_id JOIN series s ON s.id = e.series_id
+          GROUP BY e.id HAVING seconds > 0 OR completions > 0 ORDER BY viewers DESC, seconds DESC LIMIT 8`).all(),
+        by_series: db.prepare(`SELECT s.id, s.title, COALESCE(SUM(p.seconds_watched), 0) AS seconds, COUNT(DISTINCT p.user_id) AS viewers
+          FROM series s JOIN episode e ON e.series_id = s.id JOIN watch_progress p ON p.episode_id = e.id
+          GROUP BY s.id HAVING seconds > 0 ORDER BY seconds DESC LIMIT 8`).all(),
+      };
+    }
+    const since = `-${days - 1} days`;
+    return {
+      by_user: db.prepare(`SELECT u.id, u.username, u.display_name, u.avatar,
+          COALESCE(SUM(d.seconds), 0) AS seconds, COALESCE(SUM(d.completions), 0) AS completed,
+          COUNT(DISTINCT d.episode_id) AS started, MAX(d.day) AS last_watch
+        FROM app_user u LEFT JOIN watch_daily d ON d.user_id = u.id AND d.day >= date('now', @since)
+        GROUP BY u.id ORDER BY seconds DESC, u.username COLLATE NOCASE`).all({ since }),
+      top_episodes: db.prepare(`SELECT e.id, e.number, e.season, e.series_id, s.title AS series_title,
+          COUNT(DISTINCT CASE WHEN d.completions > 0 OR d.seconds >= 60 THEN d.user_id END) AS viewers,
+          COALESCE(SUM(d.completions), 0) AS completions, COALESCE(SUM(d.seconds), 0) AS seconds
+        FROM watch_daily d JOIN episode e ON e.id = d.episode_id JOIN series s ON s.id = e.series_id
+        WHERE d.day >= date('now', @since)
+        GROUP BY e.id HAVING seconds > 0 OR completions > 0 ORDER BY viewers DESC, seconds DESC LIMIT 8`).all({ since }),
+      by_series: db.prepare(`SELECT s.id, s.title, COALESCE(SUM(d.seconds), 0) AS seconds, COUNT(DISTINCT d.user_id) AS viewers
+        FROM watch_daily d JOIN episode e ON e.id = d.episode_id JOIN series s ON s.id = e.series_id
+        WHERE d.day >= date('now', @since)
+        GROUP BY s.id HAVING seconds > 0 ORDER BY seconds DESC LIMIT 8`).all({ since }),
+    };
+  }
+
   r.get('/admin/overview', async (req, res) => {
+    const days = Number(req.query.days ?? 0);
+    if (![0, 7, 30].includes(days)) throw httpError(400, 'Période invalide (0, 7 ou 30 jours)');
     let disk = null;
     try {
       const st = fs.statfsSync(mediaDir);
@@ -604,21 +795,14 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
       })),
       users: { ...users, admins: users.admins || 0, disabled: users.disabled || 0 },
       stats: {
-        // Temps reellement regarde (envoye par le lecteur), episodes termines, par personne.
-        by_user: db.prepare(`SELECT u.id, u.username, u.display_name, u.avatar,
-            COALESCE(SUM(p.seconds_watched), 0) AS seconds, COALESCE(SUM(p.completions), 0) AS completed,
-            COUNT(p.episode_id) AS started, MAX(p.updated_at) AS last_watch
-          FROM app_user u LEFT JOIN watch_progress p ON p.user_id = u.id
-          GROUP BY u.id ORDER BY seconds DESC, u.username COLLATE NOCASE`).all(),
-        top_episodes: db.prepare(`SELECT e.id, e.number, e.season, e.series_id, s.title AS series_title,
-            COUNT(DISTINCT CASE WHEN p.completions > 0 OR p.seconds_watched >= 60 THEN p.user_id END) AS viewers,
-            COALESCE(SUM(p.completions), 0) AS completions, COALESCE(SUM(p.seconds_watched), 0) AS seconds
-          FROM watch_progress p JOIN episode e ON e.id = p.episode_id JOIN series s ON s.id = e.series_id
-          GROUP BY e.id HAVING seconds > 0 OR completions > 0 ORDER BY viewers DESC, seconds DESC LIMIT 8`).all(),
-        by_series: db.prepare(`SELECT s.id, s.title, COALESCE(SUM(p.seconds_watched), 0) AS seconds, COUNT(DISTINCT p.user_id) AS viewers
-          FROM series s JOIN episode e ON e.series_id = s.id JOIN watch_progress p ON p.episode_id = e.id
-          GROUP BY s.id HAVING seconds > 0 ORDER BY seconds DESC LIMIT 8`).all(),
+        days,
+        ...viewingStats(days),
+        // Temps regarde par jour sur les 30 derniers jours (jours sans visionnage compris, a 0).
+        daily: db.prepare(`WITH RECURSIVE d(day) AS (SELECT date('now', '-29 days') UNION ALL SELECT date(day, '+1 day') FROM d WHERE day < date('now'))
+          SELECT d.day, COALESCE(SUM(w.seconds), 0) AS seconds FROM d LEFT JOIN watch_daily w ON w.day = d.day GROUP BY d.day ORDER BY d.day`).all(),
+        tracked_since: db.prepare('SELECT MIN(day) AS day FROM watch_daily').get().day,
       },
+      backups: { available: !!backupDir, kept: BACKUPS_KEPT, list: listBackups().slice(0, 5) },
       activity,
       server: {
         uptime_seconds: Math.round(os.uptime()),
@@ -989,6 +1173,43 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     db.prepare('UPDATE episode SET number = ?, title = ?, season = ?, series_id = ?, position = ? WHERE id = ?')
       .run(number, title, season, seriesId, position, e.id);
     res.json(episodeView(getEpisode(e.id)));
+  });
+
+  // Actions groupees sur plusieurs episodes : supprimer, changer de saison, deplacer vers une autre serie.
+  r.post('/episodes/bulk', (req, res) => {
+    const b = req.body || {};
+    const ids = Array.isArray(b.ids) ? [...new Set(b.ids.map(Number))] : [];
+    if (!ids.length || ids.length > 1000 || !ids.every((x) => Number.isInteger(x) && x > 0)) throw httpError(400, 'Liste d\'épisodes invalide');
+    const eps = ids.map((x) => getEpisode(x));
+    if (eps.some((e) => !e)) throw notFound('Episode');
+    const count = eps.length;
+    const plural = count > 1 ? 's' : '';
+    const from = [...new Set(eps.map((e) => e.series_id))].map(seriesName).join(', ');
+    if (b.action === 'delete') {
+      if (eps.some((e) => uploading.has(e.id))) throw httpError(409, 'Un envoi est en cours pour l\'un de ces épisodes');
+      let freed = 0;
+      db.transaction(() => { for (const e of eps) db.prepare('DELETE FROM episode WHERE id = ?').run(e.id); })();
+      for (const e of eps) { freed += e.status === 'ready' ? e.video_size : fileSize(`${abs(e.video_file)}.part`); deleteEpisodeFiles(e); }
+      res.locals.log = { action: `${count} épisode${plural} supprimé${plural}`, target: from };
+      return res.json({ count, freed_bytes: freed });
+    }
+    if (b.action === 'season') {
+      const season = seasonNumber(b.season);
+      db.transaction(() => { for (const e of eps) if (e.season !== season) db.prepare('UPDATE episode SET season = ?, position = NULL WHERE id = ?').run(season, e.id); })();
+      res.locals.log = { action: `${count} épisode${plural} passé${plural} en saison ${season}`, target: from };
+      return res.json({ count });
+    }
+    if (b.action === 'move') {
+      const sid = id(b.series_id);
+      if (!getSeries(sid)) throw notFound('Serie de destination');
+      const season = b.season === undefined ? null : seasonNumber(b.season);
+      db.transaction(() => {
+        for (const e of eps) db.prepare('UPDATE episode SET series_id = ?, season = ?, position = NULL WHERE id = ?').run(sid, season ?? e.season, e.id);
+      })();
+      res.locals.log = { action: `${count} épisode${plural} déplacé${plural}`, target: `${from} → ${seriesName(sid)}` };
+      return res.json({ count });
+    }
+    throw httpError(400, 'Action inconnue (delete, season ou move)');
   });
 
   r.delete('/episodes/:id', (req, res) => {

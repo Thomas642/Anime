@@ -10,6 +10,7 @@ import {
 import { markUnwatched, markWatched, nextToWatch, progressOf, useProgress } from '../progress.js';
 import { useManage } from '../manage.js';
 import Icon from '../components/Icon.jsx';
+import { confirmDialog, notify, notifyError, promptDialog } from '../components/Dialog.jsx';
 import Poster from '../components/Poster.jsx';
 import Thumb from '../components/Thumb.jsx';
 import { HeroLoop, MotionToggle } from '../components/HeroLoop.jsx';
@@ -44,10 +45,12 @@ export default function Series({ user }) {
 
   const [season, setSeason] = useState(null);
   const [dragId, setDragId] = useState(null);
+  const [selected, setSelected] = useState(() => new Set()); // actions groupees (mode gestion)
 
   // Pendant une conversion, la page se rafraichit toute seule (progression, miniature, pistes extraites).
   useEffect(() => { setPoll(!!series?.episodes.some((e) => isProcessing(e))); }, [series]);
-  useEffect(() => { setSeason(null); }, [id]);
+  useEffect(() => { setSeason(null); setSelected(new Set()); }, [id]);
+  useEffect(() => { if (!manage) setSelected(new Set()); }, [manage]);
 
   if (error) return <><BackLink /><p className="alert">{error.message}</p></>;
   if (!series) return <SeriesSkeleton />;
@@ -75,9 +78,13 @@ export default function Series({ user }) {
   }
 
   async function renameSeason() {
-    const name = window.prompt(`Nom de la ${seasonName(series, current).toLowerCase().startsWith('saison') ? 'saison' : 'partie'} ${current} (vide pour « Saison ${current} ») :`, series.season_names?.[current] || '');
+    const kind = seasonName(series, current).toLowerCase().startsWith('saison') ? 'saison' : 'partie';
+    const name = await promptDialog({
+      title: `Renommer la ${kind} ${current}`, label: 'Nom affiché', value: series.season_names?.[current] || '',
+      placeholder: `Saison ${current}`, message: `Laisser vide pour afficher « Saison ${current} ». Exemple : « Arc 2 · Les îles ».`, maxLength: 80,
+    });
     if (name === null) return;
-    try { await api.put(`/series/${series.id}`, { title: series.title, description: series.description, season_names: { ...series.season_names, [current]: name } }); } catch (err) { window.alert(err.message); }
+    try { await api.put(`/series/${series.id}`, { title: series.title, description: series.description, season_names: { ...series.season_names, [current]: name } }); } catch (err) { notifyError(err); }
   }
 
   // Glisser-deposer : nouvel ordre de la saison affichee, les autres saisons gardent le leur.
@@ -87,7 +94,7 @@ export default function Series({ user }) {
     ids.splice(ids.indexOf(targetId), 0, dragId);
     const order = seasons.flatMap((n) => (n === current || seasons.length === 1 ? ids : visible.filter((e) => (e.season || 1) === n).map((e) => e.id)));
     setDragId(null);
-    try { await api.put(`/series/${series.id}/order`, { episodes: order }); } catch (err) { window.alert(err.message); }
+    try { await api.put(`/series/${series.id}/order`, { episodes: order }); } catch (err) { notifyError(err); }
   }
   async function moveBy(e, delta) {
     const ids = shown.map((x) => x.id);
@@ -96,7 +103,7 @@ export default function Series({ user }) {
     if (j < 0 || j >= ids.length) return;
     [ids[i], ids[j]] = [ids[j], ids[i]];
     const order = seasons.flatMap((n) => (n === current || seasons.length === 1 ? ids : visible.filter((x) => (x.season || 1) === n).map((x) => x.id)));
-    try { await api.put(`/series/${series.id}/order`, { episodes: order }); } catch (err) { window.alert(err.message); }
+    try { await api.put(`/series/${series.id}/order`, { episodes: order }); } catch (err) { notifyError(err); }
   }
 
   return (
@@ -174,12 +181,18 @@ export default function Series({ user }) {
           <ul className="episode-list">
             {shown.map((e, i) => (
               <EpisodeRow key={e.id} episode={e} series={series} manage={manage} job={jobs.find((j) => j.episodeId === e.id)}
+                checked={selected.has(e.id)}
+                onToggle={() => setSelected((cur) => { const n = new Set(cur); if (n.has(e.id)) n.delete(e.id); else n.add(e.id); return n; })}
                 dragging={dragId === e.id} onDragStart={() => setDragId(e.id)} onDrop={() => dropOn(e.id)} onDragEnd={() => setDragId(null)}
                 onMove={(d) => moveBy(e, d)} first={i === 0} last={i === shown.length - 1} info={info(e)} activeSeason={current} />
             ))}
           </ul>
         )}
       </section>
+      {manage && selected.size > 0 && (
+        <BulkBar series={series} ids={[...selected].filter((x) => episodes.some((e) => e.id === x))} shown={shown}
+          onSelectAll={() => setSelected(new Set(shown.map((e) => e.id)))} onClear={() => setSelected(new Set())} />
+      )}
       {series.anilist_id && (
         <p className="source-note muted small">
           Genres, année{series.description ? ' et synopsis' : ''} : fiche <a href={`https://anilist.co/anime/${series.anilist_id}`} target="_blank" rel="noreferrer noopener">AniList</a>.
@@ -198,7 +211,7 @@ function ProcessingInfo({ episode: e, manage }) {
   const pct = Math.floor((e.processing_progress || 0) * 100);
   async function retry() {
     setBusy(true);
-    try { await api.post(`/episodes/${e.id}/process`); } catch (err) { window.alert(err.message); } finally { setBusy(false); }
+    try { await api.post(`/episodes/${e.id}/process`); notify('Conversion relancée.'); } catch (err) { notifyError(err); } finally { setBusy(false); }
   }
   if (e.processing === 'failed') {
     if (!manage) return null;
@@ -277,6 +290,8 @@ function ManagePanel({ series }) {
   const coverInput = useRef(null);
   const jobs = useUploads();
   const episodes = series.episodes;
+  // Serie deja remplie : zone d'import reduite a une ligne, pour que la liste des episodes reste visible.
+  const compact = episodes.length > 0;
 
   /** Videos : un episode par fichier (ou reprise d'un envoi incomplet du meme fichier). Sous-titres : par numero. */
   async function importFiles(fileList) {
@@ -335,7 +350,10 @@ function ManagePanel({ series }) {
   }
 
   async function removeSeries() {
-    if (!window.confirm(`Supprimer « ${series.title} » et ses ${episodes.length} épisode(s) ? Les vidéos seront effacées du serveur.`)) return;
+    if (!(await confirmDialog({
+      title: `Supprimer « ${series.title} » ?`, danger: true, confirmLabel: 'Supprimer la série',
+      message: `${episodes.length} épisode${episodes.length > 1 ? 's' : ''}, sous-titres et images seront effacés du serveur. La progression de chacun sur cette série aussi. Impossible d'annuler.`,
+    }))) return;
     try {
       await api.del(`/series/${series.id}`);
       navigate('/');
@@ -376,7 +394,7 @@ function ManagePanel({ series }) {
       {loopOpen && <LoopPanel series={series} onClose={() => setLoopOpen(false)} />}
 
       <div
-        className={`dropzone${dragOver ? ' over' : ''}`}
+        className={`dropzone${compact ? ' compact' : ''}${dragOver ? ' over' : ''}`}
         onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
         onDragLeave={() => setDragOver(false)}
         onDrop={(e) => { e.preventDefault(); setDragOver(false); if (!busy) importFiles(e.dataTransfer.files); }}
@@ -388,9 +406,13 @@ function ManagePanel({ series }) {
         <input ref={input} type="file" multiple accept={ACCEPT_ALL} hidden
           onChange={(e) => { importFiles(e.target.files); e.target.value = ''; }} />
         <span className="drop-icon">{busy ? <span className="spinner" /> : <Icon name="upload" size={26} />}</span>
+        {compact ? (
+          <span><strong>Ajouter des vidéos ou des sous-titres</strong><br /><span className="muted small">Glisse les fichiers ici ou clique pour les choisir</span></span>
+        ) : (<>
         <strong>Glisse ici des vidéos ou des sous-titres</strong>
         <span className="muted small">ou clique pour choisir · vidéos : {VIDEO_EXT.join(', ')} · sous-titres : {SUBTITLE_EXT.join(', ')}</span>
         <span className="muted small">Le numéro d'épisode est lu dans le nom du fichier (« Titre - 03.mp4 », « Titre - 03.srt »). Réimporter une vidéo dont l'envoi s'est arrêté le reprend.</span>
+        </>)}
       </div>
 
       {report && (
@@ -566,7 +588,61 @@ function EditSeries({ series, onClose }) {
   );
 }
 
-function EpisodeRow({ episode: e, series, manage, job, dragging, onDragStart, onDrop, onDragEnd, onMove, first, last, info }) {
+/** Barre des actions groupees : saison, deplacement vers une autre serie, suppression. */
+function BulkBar({ series, ids, shown, onSelectAll, onClear }) {
+  const { data: allSeries } = useApi('/series');
+  const [target, setTarget] = useState('');
+  const [busy, setBusy] = useState(false);
+  const n = ids.length;
+  const label = `${n} épisode${n > 1 ? 's' : ''}`;
+  const others = (allSeries || []).filter((x) => x.id !== series.id);
+
+  async function run(body, done) {
+    setBusy(true);
+    try { const r = await api.post('/episodes/bulk', { ids, ...body }); notify(done(r)); onClear(); } catch (err) { notifyError(err); } finally { setBusy(false); }
+  }
+  async function changeSeason() {
+    const v = await promptDialog({ title: `Changer la saison de ${label}`, label: 'Numéro de saison (ou d\'arc)', value: '2', confirmLabel: 'Appliquer', maxLength: 3 });
+    if (v === null) return;
+    run({ action: 'season', season: Number(v) }, () => `${label} en ${seasonName(series, Number(v)).toLowerCase()}.`);
+  }
+  async function move() {
+    const dest = others.find((x) => x.id === Number(target));
+    if (!dest) return;
+    if (!(await confirmDialog({ title: `Déplacer ${label} vers « ${dest.title} » ?`, message: 'Ils gardent leur numéro, leur saison et leurs sous-titres.', confirmLabel: 'Déplacer' }))) return;
+    run({ action: 'move', series_id: dest.id }, () => `${label} déplacé${n > 1 ? 's' : ''} vers « ${dest.title} ».`);
+  }
+  async function remove() {
+    if (!(await confirmDialog({
+      title: `Supprimer ${label} ?`, danger: true, confirmLabel: 'Supprimer',
+      message: 'Les vidéos, miniatures et sous-titres seront effacés du serveur, ainsi que la progression de chacun sur ces épisodes.',
+    }))) return;
+    run({ action: 'delete' }, (r) => `${label} supprimé${n > 1 ? 's' : ''}, ${formatBytes(r.freed_bytes)} libérés.`);
+  }
+
+  return (
+    <div className="bulk-bar" role="region" aria-label="Actions sur la sélection">
+      <strong>{label} sélectionné{n > 1 ? 's' : ''}</strong>
+      {n < shown.length && <button className="link small" onClick={onSelectAll}>Tout sélectionner ({shown.length})</button>}
+      <button className="link small" onClick={onClear}>Désélectionner</button>
+      <span className="bulk-actions">
+        <button className="ghost-btn small-btn" onClick={changeSeason} disabled={busy}><Icon name="edit" size={14} /> Saison…</button>
+        {others.length > 0 && (
+          <span className="bulk-move">
+            <select value={target} onChange={(ev) => setTarget(ev.target.value)} aria-label="Série de destination" disabled={busy}>
+              <option value="">Déplacer vers…</option>
+              {others.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}
+            </select>
+            <button className="ghost-btn small-btn" onClick={move} disabled={busy || !target}>Déplacer</button>
+          </span>
+        )}
+        <button className="ghost-btn small-btn danger" onClick={remove} disabled={busy}>{busy ? <span className="spinner" /> : <Icon name="trash" size={14} />} Supprimer</button>
+      </span>
+    </div>
+  );
+}
+
+function EpisodeRow({ episode: e, series, manage, job, dragging, onDragStart, onDrop, onDragEnd, onMove, first, last, info, checked, onToggle }) {
   const [editing, setEditing] = useState(false);
   const [number, setNumber] = useState(e.number ?? '');
   const [title, setTitle] = useState(e.title || '');
@@ -598,8 +674,11 @@ function EpisodeRow({ episode: e, series, manage, job, dragging, onDragStart, on
   }
 
   async function remove() {
-    if (!window.confirm(`Supprimer « ${episodeLabel(e)} » (vidéo et sous-titres) ?`)) return;
-    try { await api.del(`/episodes/${e.id}`); } catch (err) { setError(err.message); }
+    if (!(await confirmDialog({
+      title: `Supprimer « ${episodeLabel(e)} » ?`, danger: true, confirmLabel: 'Supprimer',
+      message: `La vidéo${e.video_size ? ` (${formatBytes(e.video_size)})` : ''} et ses sous-titres seront effacés du serveur.`,
+    }))) return;
+    try { await api.del(`/episodes/${e.id}`); notify(`${episodeLabel(e)} supprimé.`); } catch (err) { setError(err.message); }
   }
 
   async function addSubtitles(files) {
@@ -615,7 +694,7 @@ function EpisodeRow({ episode: e, series, manage, job, dragging, onDragStart, on
   }
 
   async function removeSubtitle(s) {
-    if (!window.confirm(`Supprimer la piste « ${s.label} » (${s.original_name || 'sous-titres'}) ?`)) return;
+    if (!(await confirmDialog({ title: `Supprimer la piste « ${s.label} » ?`, message: s.original_name || undefined, danger: true, confirmLabel: 'Supprimer' }))) return;
     try { await api.del(`/subtitles/${s.id}`); } catch (err) { setError(err.message); }
   }
 
@@ -651,9 +730,10 @@ function EpisodeRow({ episode: e, series, manage, job, dragging, onDragStart, on
   } : {};
 
   return (
-    <li className={`episode-row${ready ? '' : ' pending'}${dragging ? ' dragging' : ''}${over ? ' drop-over' : ''}`} {...dnd}>
+    <li className={`episode-row${ready ? '' : ' pending'}${dragging ? ' dragging' : ''}${over ? ' drop-over' : ''}${checked ? ' selected' : ''}`} {...dnd}>
       {manage && !editing && (
         <div className="reorder">
+          <input type="checkbox" className="select-ep" checked={!!checked} onChange={onToggle} aria-label={`Sélectionner ${episodeLabel(e)}`} title="Sélectionner (actions groupées)" />
           <span className="grip" title="Glisser pour changer l'ordre" aria-hidden="true"><Icon name="grip" size={18} /></span>
           <button className="icon-btn ghost tiny" onClick={() => onMove?.(-1)} disabled={first} aria-label="Monter"><Icon name="chevronUp" size={14} /></button>
           <button className="icon-btn ghost tiny" onClick={() => onMove?.(1)} disabled={last} aria-label="Descendre"><Icon name="chevronDown" size={14} /></button>

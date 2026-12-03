@@ -225,6 +225,32 @@ test('comptes : creation par un admin, spectateur en lecture seule, progression 
 
   // La progression est propre a chaque compte.
   cookie = adminCookie;
+
+  // Appareils connectes : liste, derniere connexion, deconnexion a distance d'une session puis de toutes.
+  const second = await call('POST', '/auth/login', { username: 'lea', password: 'nouveau-mdp' }, { withCookie: false, headers: { 'User-Agent': 'Test/1.0 (Android)' } });
+  const secondCookie = second.headers.get('set-cookie').split(';')[0];
+  const leaRow = (await call('GET', '/users')).body.find((u) => u.id === created.body.id);
+  assert.ok(leaRow.last_login_at);
+  assert.ok(leaRow.session_count >= 1);
+  assert.deepEqual(leaRow.profiles, []);
+  let sessions = (await call('GET', `/users/${created.body.id}/sessions`)).body;
+  const androidSession = sessions.find((x) => x.user_agent === 'Test/1.0 (Android)');
+  assert.ok(androidSession && androidSession.current === false && androidSession.last_seen_at);
+  assert.equal((await call('DELETE', `/users/${created.body.id}/sessions/${androidSession.id}`)).status, 204);
+  assert.equal((await call('GET', '/series', undefined, { withCookie: false, headers: { Cookie: secondCookie } })).status, 401);
+  const mine = (await call('GET', '/auth/status')).body.user;
+  const own = (await call('GET', `/users/${mine.id}/sessions`)).body.find((x) => x.current);
+  assert.ok(own);
+  assert.equal((await call('DELETE', `/users/${mine.id}/sessions/${own.id}`)).status, 409);
+  await call('DELETE', `/users/${mine.id}/sessions`); // garde la session en cours
+  assert.equal((await call('GET', '/series')).status, 200);
+  sessions = (await call('GET', `/users/${created.body.id}/sessions`)).body;
+  assert.ok(sessions.length >= 1); // session ouverte plus haut (spectateur)
+  assert.ok((await call('DELETE', `/users/${created.body.id}/sessions`)).body.deleted >= 1);
+  assert.deepEqual((await call('GET', `/users/${created.body.id}/sessions`)).body, []);
+  // Reconnexion du spectateur pour la suite du test (desactivation).
+  const relog = await call('POST', '/auth/login', { username: 'lea', password: 'nouveau-mdp' }, { withCookie: false });
+  login.headers = relog.headers;
   assert.deepEqual((await call('GET', '/progress')).body, []);
 
   // Desactivation : le spectateur est deconnecte et ne peut plus se connecter.
@@ -280,6 +306,9 @@ test('tableau de bord : reserve aux administrateurs, chiffres coherents', async 
   assert.deepEqual({ received: inc.received, size: inc.size, name: inc.original_name }, { received: 3, size: 10, name: 'moitie.mp4' });
   assert.ok(o.server.cpus >= 1 && o.server.memory.total > 0);
   assert.ok(o.users.total >= 1);
+  // Base en memoire (tests) : pas de dossier de sauvegarde.
+  assert.equal(o.backups.available, false);
+  assert.equal((await call('POST', '/admin/backup')).status, 503);
 
   // Un spectateur n'y a pas acces.
   const adminCookie = cookie;
@@ -287,6 +316,7 @@ test('tableau de bord : reserve aux administrateurs, chiffres coherents', async 
   cookie = '';
   await call('POST', '/auth/login', { username: 'spectateur2', password: 'motdepasse3' });
   assert.equal((await call('GET', '/admin/overview')).status, 403);
+  assert.equal((await call('POST', '/admin/backup')).status, 403);
   cookie = adminCookie;
 });
 
@@ -363,6 +393,18 @@ test('lecteur et bibliotheque : reglages, generique, saisons, ordre, deplacement
   const top = stats.top_episodes.find((x) => x.id === a);
   assert.deepEqual({ viewers: top.viewers, completions: top.completions, seconds: top.seconds }, { viewers: 1, completions: 1, seconds: 150 });
   assert.equal(stats.by_series.find((x) => x.id === s.id).seconds, 150);
+
+  // Statistiques par periode (temps par jour) : 7 jours, 30 jours, historique quotidien
+  const week = (await call('GET', '/admin/overview?days=7')).body.stats;
+  assert.equal(week.days, 7);
+  assert.equal(week.by_user.find((u) => u.username === 'moi').seconds, 150);
+  assert.equal(week.by_user.find((u) => u.username === 'moi').completed, 1);
+  assert.equal(week.daily.length, 30);
+  assert.equal(week.daily.at(-1).seconds, 150);
+  db.prepare("UPDATE watch_daily SET day = date('now', '-10 days')").run();
+  assert.equal((await call('GET', '/admin/overview?days=7')).body.stats.by_user.find((u) => u.username === 'moi').seconds, 0);
+  assert.equal((await call('GET', '/admin/overview?days=30')).body.stats.by_user.find((u) => u.username === 'moi').seconds, 150);
+  assert.equal((await call('GET', '/admin/overview?days=3')).status, 400);
 });
 
 test('nettoyage des envois incomplets anciens et reglage du decor de saison', async () => {
@@ -423,4 +465,45 @@ test('profils « Qui regarde ? », avatars, historique, top 10', async () => {
   assert.equal((await call('GET', '/auth/status')).body.user.id, me.id);
   assert.equal((await call('DELETE', `/me/profiles/${kid.id}`)).status, 204);
   assert.equal((await call('GET', '/auth/status')).body.profiles.length, 1);
+});
+
+test('actions groupees sur les episodes et journal d administration', async () => {
+  const mkSeries = async (title) => (await call('POST', '/series', { title })).body;
+  const a = await mkSeries('Groupe A');
+  const b = await mkSeries('Groupe B');
+  const mk = async (n) => {
+    const e = (await call('POST', `/series/${a.id}/episodes`, { filename: `g${n}.mp4`, size: 2, number: n })).body;
+    await call('PUT', `/episodes/${e.id}/upload?offset=0`, undefined, { raw: Buffer.from('xy'), headers: { 'Content-Type': 'application/octet-stream' } });
+    return e.id;
+  };
+  const [e1, e2, e3] = [await mk(1), await mk(2), await mk(3)];
+
+  assert.equal((await call('POST', '/episodes/bulk', { ids: [], action: 'delete' })).status, 400);
+  assert.equal((await call('POST', '/episodes/bulk', { ids: [e1, 999999], action: 'delete' })).status, 404);
+  assert.equal((await call('POST', '/episodes/bulk', { ids: [e1], action: 'rien' })).status, 400);
+
+  assert.deepEqual((await call('POST', '/episodes/bulk', { ids: [e1, e2], action: 'season', season: 2 })).body, { count: 2 });
+  assert.deepEqual((await call('GET', `/series/${a.id}`)).body.episodes.map((e) => [e.id, e.season]), [[e3, 1], [e1, 2], [e2, 2]]);
+  assert.equal((await call('POST', '/episodes/bulk', { ids: [e2], action: 'move', series_id: b.id })).body.count, 1);
+  assert.deepEqual((await call('GET', `/series/${b.id}`)).body.episodes.map((e) => [e.id, e.season]), [[e2, 2]]);
+  const del = (await call('POST', '/episodes/bulk', { ids: [e1, e3], action: 'delete' })).body;
+  assert.deepEqual(del, { count: 2, freed_bytes: 4 });
+  assert.deepEqual((await call('GET', `/series/${a.id}`)).body.episodes, []);
+
+  // Journal : actions reussies seulement, plus recentes d'abord, cible lue avant la suppression.
+  await call('DELETE', `/series/${b.id}`);
+  const { entries, more } = (await call('GET', '/admin/log?limit=5')).body;
+  assert.equal(more, true);
+  assert.deepEqual(entries.slice(0, 4).map((x) => [x.action, x.target]), [
+    ['Série supprimée', 'Groupe B'],
+    ['2 épisodes supprimés', 'Groupe A'],
+    ['1 épisode déplacé', 'Groupe A → Groupe B'],
+    ['2 épisodes passés en saison 2', 'Groupe A'],
+  ]);
+  assert.ok(entries.every((x) => x.user_name));
+  const older = (await call('GET', `/admin/log?limit=50&before=${entries.at(-1).id}`)).body.entries;
+  assert.ok(older.length > 0 && older.every((x) => x.id < entries.at(-1).id));
+  assert.ok(older.some((x) => x.action === 'Série créée' && x.target === 'Groupe A'));
+  // Les erreurs (404, 400) ne sont pas notees.
+  assert.ok(!older.some((x) => x.action === 'Épisode supprimé' && x.target === 'Épisode 999999'));
 });
