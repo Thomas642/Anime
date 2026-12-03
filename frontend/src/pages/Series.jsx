@@ -23,7 +23,9 @@ const ACCEPT_VIDEO = VIDEO_EXT.map((e) => `.${e}`).join(',');
 async function uploadSubtitle(episodeId, file) {
   const content = await readTextFile(file);
   const { lang, label } = guessSubtitleLang(file.name);
-  return api.post(`/episodes/${episodeId}/subtitles`, { filename: file.name, content, lang, label });
+  const sub = await api.send('POST', `/episodes/${episodeId}/subtitles`, { filename: file.name, content, lang, label });
+  api.invalidate(); // groupe avec les autres ecritures proches (voir api.js)
+  return sub;
 }
 
 async function putImage(path, file) {
@@ -317,7 +319,7 @@ function ManagePanel({ series }) {
         if (number === null || known.some((e) => e.number === number && (e.season || 1) === season)) number = nextNumber;
         nextNumber = Math.max(nextNumber, Math.floor(number) + 1);
         try {
-          const ep = await api.post(`/series/${series.id}/episodes`, { filename: f.name, size: f.size, number, season });
+          const ep = await api.send('POST', `/series/${series.id}/episodes`, { filename: f.name, size: f.size, number, season });
           known.push(ep);
           enqueueUpload(ep, f);
           lines.push({ ok: true, text: `${f.name} → ${season > 1 ? `saison ${season}, ` : ''}épisode ${number} (envoi lancé)` });

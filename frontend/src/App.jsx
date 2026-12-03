@@ -96,7 +96,7 @@ function BootError({ error, onRetry }) {
   return (
     <div className="center-screen">
       <div className="card boot-error">
-        <p className="alert">{error.rateLimited ? error.message : `Serveur injoignable : ${error.message}`}</p>
+        <p className="alert">{error.rateLimited ? 'Trop de requêtes : le proxy devant le site bloque temporairement les accès.' : `Serveur injoignable : ${error.message}`}</p>
         {error.rateLimited && <p className="muted small">Cela arrive après beaucoup de requêtes rapprochées (par exemple l'envoi d'une grosse vidéo). Le site réessaie tout seul.</p>}
         <p className="muted small">Nouvel essai dans {seconds} s.</p>
         <button onClick={onRetry}>Réessayer maintenant</button>

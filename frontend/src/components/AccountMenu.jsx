@@ -33,7 +33,7 @@ export default function AccountMenu({ user, profiles = [], onLogout, onSwitchPro
     <div className="account" ref={ref}>
       {isAdmin && manage && <span className="manage-flag">Gestion</span>}
       <button className="avatar-btn" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={`Compte : ${name}`}>
-        <Avatar user={user} />
+        <Avatar user={user} animate />
         <span className="avatar-name">{name}</span>
         <Icon name="chevronDown" size={16} />
       </button>

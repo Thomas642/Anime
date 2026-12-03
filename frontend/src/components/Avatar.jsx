@@ -12,16 +12,17 @@ export const animUrls = (anim) => ({ video: `/api/media/avatar/${anim}.mp4`, pos
 
 /**
  * Avatar : boucle animee, sinon emoji sur fond colore, sinon initiale sur degrade. size : 'sm' | 'md' | 'lg' | 'xl'.
- * Les avatars animes ne bougent qu'en grande taille (lg, xl : « Qui regarde ? », comptes, profils) ; en petite taille
- * (barre du haut, tableau de bord) et en mouvement reduit, leur premiere image fixe est affichee.
+ * Les avatars animes bougent en grande taille (lg, xl : « Qui regarde ? », comptes, profils) et la ou `animate` est
+ * demande (pastille du compte dans la barre du haut) ; ailleurs en petite taille (listes du tableau de bord) et en
+ * mouvement reduit, leur premiere image fixe est affichee.
  */
-export default function Avatar({ user, size = 'md', className = '' }) {
+export default function Avatar({ user, size = 'md', className = '', animate = false }) {
   const a = parse(user?.avatar);
   const name = user?.name || user?.display_name || user?.username || '?';
   const motion = useMotionAllowed();
   if (a?.anim) {
     const { video, poster } = animUrls(a.anim);
-    const play = motion && (size === 'lg' || size === 'xl');
+    const play = motion && (animate || size === 'lg' || size === 'xl');
     return (
       <span className={`avatar ${size} anim ${className}`} style={{ background: a.color }} aria-hidden="true">
         {play
