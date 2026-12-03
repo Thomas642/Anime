@@ -5,6 +5,7 @@ import { useApi } from '../hooks.js';
 import { episodeLabel, formatBytes, friendlyError } from '../files.js';
 import Icon from '../components/Icon.jsx';
 import Avatar from '../components/Avatar.jsx';
+import { confirmDialog } from '../components/Dialog.jsx';
 
 // Seuils d'espace libre (part du disque) : en dessous, alerte.
 const WARN_FREE = 0.15;
@@ -308,7 +309,10 @@ function IncompleteCard({ items }) {
   const old = items.filter((x) => Date.now() - Date.parse(`${x.created_at.replace(' ', 'T')}Z`) > 24 * 3600 * 1000);
 
   async function cleanOld() {
-    if (!window.confirm(`Supprimer ${old.length} envoi${old.length > 1 ? 's' : ''} incomplet${old.length > 1 ? 's' : ''} de plus de 24 h ?`)) return;
+    if (!(await confirmDialog({
+      title: `Supprimer ${old.length} envoi${old.length > 1 ? 's' : ''} incomplet${old.length > 1 ? 's' : ''} ?`, danger: true, confirmLabel: 'Supprimer',
+      message: `Ceux de plus de 24 h : ${formatBytes(old.reduce((t, x) => t + x.received, 0))} seront libérés.`,
+    }))) return;
     setBusy(true);
     try {
       const r = await api.del('/admin/incomplete?older_than_hours=24');
@@ -316,7 +320,10 @@ function IncompleteCard({ items }) {
     } catch (err) { setMsg(err.message); } finally { setBusy(false); }
   }
   async function removeOne(x) {
-    if (!window.confirm(`Supprimer « ${x.series_title} · ${episodeLabel(x)} » (${formatBytes(x.received)} déjà envoyés) ?`)) return;
+    if (!(await confirmDialog({
+      title: `Supprimer l'envoi « ${x.series_title} · ${episodeLabel(x)} » ?`, danger: true, confirmLabel: 'Supprimer',
+      message: `${formatBytes(x.received)} déjà envoyés seront effacés. Pour reprendre l'envoi, réimporte plutôt le même fichier dans la série.`,
+    }))) return;
     try { await api.del(`/episodes/${x.id}`); setMsg(`Envoi supprimé, ${formatBytes(x.received)} libérés.`); } catch (err) { setMsg(err.message); }
   }
 

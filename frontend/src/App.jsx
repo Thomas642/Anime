@@ -10,6 +10,7 @@ import UploadTray from './components/UploadTray.jsx';
 import AccountMenu from './components/AccountMenu.jsx';
 import Logo from './components/Logo.jsx';
 import Splash from './components/Splash.jsx';
+import { DialogHost } from './components/Dialog.jsx';
 import Login from './pages/Login.jsx';
 import Library from './pages/Library.jsx';
 import Series from './pages/Series.jsx';
@@ -158,6 +159,7 @@ function Shell({ user, profiles, onLogout, onSwitchProfile }) {
         <span>Pour regarder ensemble, en VOSTFR.</span>
       </footer>
       {isAdmin && <UploadTray />}
+      <DialogHost />
       {showSeason && <Seasonal season={season} />}
     </div>
   );

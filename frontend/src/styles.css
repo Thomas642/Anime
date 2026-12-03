@@ -1110,3 +1110,27 @@ main:focus { outline: none; } /* focus deplace par programme au changement de pa
 .avatar.anim video, .avatar.anim img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .anim-avatar { display: flex; flex-direction: column; gap: 0.5rem; padding-top: 0.75rem; border-top: 1px solid var(--line); }
 .anim-avatar-head { display: flex; flex-direction: column; gap: 0.125rem; }
+
+/* ─── Boites de dialogue et messages (components/Dialog.jsx) ───────────── */
+.app-dialog {
+  width: min(460px, calc(100vw - 2rem)); padding: 1.5rem; border: 1px solid var(--line-strong); border-radius: var(--radius);
+  background: var(--surface); color: var(--text); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+}
+.app-dialog[open] { animation: pop var(--dur-2) var(--ease); }
+.app-dialog::backdrop { background: rgba(5, 4, 8, 0.66); backdrop-filter: blur(4px); }
+.app-dialog h2 { margin: 0 0 0.5rem; font-size: 1.2rem; display: flex; align-items: center; gap: 0.5rem; }
+.app-dialog h2 .icon { color: var(--danger); flex: none; }
+.app-dialog p { margin: 0 0 1rem; line-height: 1.5; }
+.app-dialog label { margin-bottom: 1.25rem; }
+.app-dialog .row-actions { margin-top: 0.5rem; }
+.danger-btn, button.danger-btn { background: var(--danger); border-color: transparent; color: var(--on-accent); }
+.danger-btn:hover, button.danger-btn:hover { background: var(--danger); filter: brightness(1.1); }
+.notices { position: fixed; left: 50%; bottom: 1.25rem; transform: translateX(-50%); z-index: 90; display: flex; flex-direction: column; gap: 0.5rem; align-items: center; pointer-events: none; width: min(520px, calc(100vw - 2rem)); }
+.notice-toast {
+  display: flex; align-items: center; gap: 0.5rem; padding: 0.625rem 1rem; border-radius: var(--radius-full); font-size: 0.9rem; font-weight: 600;
+  background: rgba(22, 20, 30, 0.96); border: 1px solid var(--line-strong); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); animation: rise var(--dur-2) var(--ease);
+}
+.notice-toast .icon { color: var(--success, #3ecf8e); flex: none; }
+.notice-toast.error { border-color: color-mix(in srgb, var(--danger) 60%, transparent); }
+.notice-toast.error .icon { color: var(--danger); }
+@media (prefers-reduced-motion: reduce) { .app-dialog[open], .notice-toast { animation: none; } }

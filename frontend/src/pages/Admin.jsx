@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { useApi } from '../hooks.js';
 import Avatar from '../components/Avatar.jsx';
 import Icon from '../components/Icon.jsx';
+import { confirmDialog, notify } from '../components/Dialog.jsx';
 
 // Mot de passe aleatoire lisible (sans caracteres ambigus), a transmettre a la personne.
 function generatePassword() {
@@ -179,13 +180,20 @@ function UserRow({ user: u, me }) {
   }
 
   async function toggleDisabled() {
+    if (!u.disabled && !(await confirmDialog({
+      title: `Désactiver le compte « ${name} » ?`, confirmLabel: 'Désactiver',
+      message: 'La personne est déconnectée de tous ses appareils et ne peut plus se connecter. Sa progression est conservée ; tu pourras réactiver le compte.',
+    }))) return;
     setError(null);
     try { await api.put(`/users/${u.id}`, { disabled: !u.disabled }); } catch (err) { setError(err.message); }
   }
 
   async function remove() {
-    if (!window.confirm(`Supprimer le compte « ${name} » ? Sa progression de lecture sera effacée.`)) return;
-    try { await api.del(`/users/${u.id}`); } catch (err) { setError(err.message); }
+    if (!(await confirmDialog({
+      title: `Supprimer le compte « ${name} » ?`, danger: true, confirmLabel: 'Supprimer le compte',
+      message: `Sa progression, sa liste, son historique${u.profile_count ? ` et ses ${u.profile_count} profil${u.profile_count > 1 ? 's' : ''}` : ''} seront effacés. Pour simplement bloquer l'accès, utilise « Désactiver ».`,
+    }))) return;
+    try { await api.del(`/users/${u.id}`); notify(`Compte « ${name} » supprimé.`); } catch (err) { setError(err.message); }
   }
 
   return (

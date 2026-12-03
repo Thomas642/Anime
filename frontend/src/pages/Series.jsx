@@ -10,6 +10,7 @@ import {
 import { markUnwatched, markWatched, nextToWatch, progressOf, useProgress } from '../progress.js';
 import { useManage } from '../manage.js';
 import Icon from '../components/Icon.jsx';
+import { confirmDialog, notify, notifyError, promptDialog } from '../components/Dialog.jsx';
 import Poster from '../components/Poster.jsx';
 import Thumb from '../components/Thumb.jsx';
 import { HeroLoop, MotionToggle } from '../components/HeroLoop.jsx';
@@ -75,9 +76,13 @@ export default function Series({ user }) {
   }
 
   async function renameSeason() {
-    const name = window.prompt(`Nom de la ${seasonName(series, current).toLowerCase().startsWith('saison') ? 'saison' : 'partie'} ${current} (vide pour « Saison ${current} ») :`, series.season_names?.[current] || '');
+    const kind = seasonName(series, current).toLowerCase().startsWith('saison') ? 'saison' : 'partie';
+    const name = await promptDialog({
+      title: `Renommer la ${kind} ${current}`, label: 'Nom affiché', value: series.season_names?.[current] || '',
+      placeholder: `Saison ${current}`, message: `Laisser vide pour afficher « Saison ${current} ». Exemple : « Arc 2 · Les îles ».`, maxLength: 80,
+    });
     if (name === null) return;
-    try { await api.put(`/series/${series.id}`, { title: series.title, description: series.description, season_names: { ...series.season_names, [current]: name } }); } catch (err) { window.alert(err.message); }
+    try { await api.put(`/series/${series.id}`, { title: series.title, description: series.description, season_names: { ...series.season_names, [current]: name } }); } catch (err) { notifyError(err); }
   }
 
   // Glisser-deposer : nouvel ordre de la saison affichee, les autres saisons gardent le leur.
@@ -87,7 +92,7 @@ export default function Series({ user }) {
     ids.splice(ids.indexOf(targetId), 0, dragId);
     const order = seasons.flatMap((n) => (n === current || seasons.length === 1 ? ids : visible.filter((e) => (e.season || 1) === n).map((e) => e.id)));
     setDragId(null);
-    try { await api.put(`/series/${series.id}/order`, { episodes: order }); } catch (err) { window.alert(err.message); }
+    try { await api.put(`/series/${series.id}/order`, { episodes: order }); } catch (err) { notifyError(err); }
   }
   async function moveBy(e, delta) {
     const ids = shown.map((x) => x.id);
@@ -96,7 +101,7 @@ export default function Series({ user }) {
     if (j < 0 || j >= ids.length) return;
     [ids[i], ids[j]] = [ids[j], ids[i]];
     const order = seasons.flatMap((n) => (n === current || seasons.length === 1 ? ids : visible.filter((x) => (x.season || 1) === n).map((x) => x.id)));
-    try { await api.put(`/series/${series.id}/order`, { episodes: order }); } catch (err) { window.alert(err.message); }
+    try { await api.put(`/series/${series.id}/order`, { episodes: order }); } catch (err) { notifyError(err); }
   }
 
   return (
@@ -198,7 +203,7 @@ function ProcessingInfo({ episode: e, manage }) {
   const pct = Math.floor((e.processing_progress || 0) * 100);
   async function retry() {
     setBusy(true);
-    try { await api.post(`/episodes/${e.id}/process`); } catch (err) { window.alert(err.message); } finally { setBusy(false); }
+    try { await api.post(`/episodes/${e.id}/process`); notify('Conversion relancée.'); } catch (err) { notifyError(err); } finally { setBusy(false); }
   }
   if (e.processing === 'failed') {
     if (!manage) return null;
@@ -337,7 +342,10 @@ function ManagePanel({ series }) {
   }
 
   async function removeSeries() {
-    if (!window.confirm(`Supprimer « ${series.title} » et ses ${episodes.length} épisode(s) ? Les vidéos seront effacées du serveur.`)) return;
+    if (!(await confirmDialog({
+      title: `Supprimer « ${series.title} » ?`, danger: true, confirmLabel: 'Supprimer la série',
+      message: `${episodes.length} épisode${episodes.length > 1 ? 's' : ''}, sous-titres et images seront effacés du serveur. La progression de chacun sur cette série aussi. Impossible d'annuler.`,
+    }))) return;
     try {
       await api.del(`/series/${series.id}`);
       navigate('/');
@@ -604,8 +612,11 @@ function EpisodeRow({ episode: e, series, manage, job, dragging, onDragStart, on
   }
 
   async function remove() {
-    if (!window.confirm(`Supprimer « ${episodeLabel(e)} » (vidéo et sous-titres) ?`)) return;
-    try { await api.del(`/episodes/${e.id}`); } catch (err) { setError(err.message); }
+    if (!(await confirmDialog({
+      title: `Supprimer « ${episodeLabel(e)} » ?`, danger: true, confirmLabel: 'Supprimer',
+      message: `La vidéo${e.video_size ? ` (${formatBytes(e.video_size)})` : ''} et ses sous-titres seront effacés du serveur.`,
+    }))) return;
+    try { await api.del(`/episodes/${e.id}`); notify(`${episodeLabel(e)} supprimé.`); } catch (err) { setError(err.message); }
   }
 
   async function addSubtitles(files) {
@@ -621,7 +632,7 @@ function EpisodeRow({ episode: e, series, manage, job, dragging, onDragStart, on
   }
 
   async function removeSubtitle(s) {
-    if (!window.confirm(`Supprimer la piste « ${s.label} » (${s.original_name || 'sous-titres'}) ?`)) return;
+    if (!(await confirmDialog({ title: `Supprimer la piste « ${s.label} » ?`, message: s.original_name || undefined, danger: true, confirmLabel: 'Supprimer' }))) return;
     try { await api.del(`/subtitles/${s.id}`); } catch (err) { setError(err.message); }
   }
 
