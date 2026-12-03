@@ -69,6 +69,17 @@ CREATE TABLE IF NOT EXISTS watch_progress (
   PRIMARY KEY (user_id, episode_id)
 );
 
+-- Temps regarde par jour (statistiques par periode). Rempli a partir de cette version : avant, seul le cumul existe.
+CREATE TABLE IF NOT EXISTS watch_daily (
+  user_id    INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  episode_id INTEGER NOT NULL REFERENCES episode(id) ON DELETE CASCADE,
+  day        TEXT NOT NULL,                 -- AAAA-MM-JJ (UTC)
+  seconds    REAL NOT NULL DEFAULT 0,
+  completions INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, episode_id, day)
+);
+CREATE INDEX IF NOT EXISTS idx_watch_daily_day ON watch_daily(day);
+
 -- Ancienne authentification a identifiant unique : conservee pour la migration vers app_user.
 CREATE TABLE IF NOT EXISTS auth_user (
   id            INTEGER PRIMARY KEY CHECK (id = 1),

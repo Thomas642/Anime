@@ -493,6 +493,12 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
       ON CONFLICT(user_id, episode_id) DO UPDATE SET pos = excluded.pos, dur = excluded.dur, watched = excluded.watched,
         seconds_watched = seconds_watched + excluded.seconds_watched, completions = completions + excluded.completions, updated_at = excluded.updated_at`)
       .run({ u: req.user.id, e: e.id, pos: watched ? 0 : Math.floor(pos), dur: Math.floor(dur), w: watched || prev?.watched ? 1 : 0, delta, done: finishedNow && !prev?.watched ? 1 : 0 });
+    const done = finishedNow && !prev?.watched ? 1 : 0;
+    if (delta > 0 || done) {
+      db.prepare(`INSERT INTO watch_daily (user_id, episode_id, day, seconds, completions) VALUES (?, ?, date('now'), ?, ?)
+        ON CONFLICT(user_id, episode_id, day) DO UPDATE SET seconds = seconds + excluded.seconds, completions = completions + excluded.completions`)
+        .run(req.user.id, e.id, delta, done);
+    }
     res.status(204).end();
   });
 
@@ -551,7 +557,70 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     return { total, available: os.freemem() };
   }
 
+  // Sauvegardes de la base : meme dossier que deploy/backup.sh (/data/backups dans le conteneur).
+  const backupDir = process.env.BACKUP_DIR || (db.name && db.name !== ':memory:' ? path.join(path.dirname(db.name), 'backups') : null);
+  const BACKUPS_KEPT = 10;
+  function listBackups() {
+    if (!backupDir) return [];
+    try {
+      return fs.readdirSync(backupDir).filter((f) => f.endsWith('.db')).map((f) => {
+        const st = fs.statSync(path.join(backupDir, f));
+        return { name: f, size: st.size, created_at: st.mtime.toISOString() };
+      }).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    } catch { return []; }
+  }
+  r.post('/admin/backup', async (req, res) => {
+    if (!backupDir) throw httpError(503, 'Sauvegarde indisponible (base en mémoire)');
+    fs.mkdirSync(backupDir, { recursive: true });
+    const name = `cals-${new Date().toISOString().replace(/[:.]/g, '-')}.db`;
+    await db.backup(path.join(backupDir, name));
+    // Seules les plus recentes sont gardees sur le serveur (deploy/backup.sh en copie aussi sur l'hote).
+    for (const old of listBackups().slice(BACKUPS_KEPT)) fs.rmSync(path.join(backupDir, old.name), { force: true });
+    res.status(201).json(listBackups()[0]);
+  });
+
+  // Statistiques de visionnage : tout (cumul) ou sur les N derniers jours (table watch_daily).
+  function viewingStats(days) {
+    if (!days) {
+      return {
+        by_user: db.prepare(`SELECT u.id, u.username, u.display_name, u.avatar,
+            COALESCE(SUM(p.seconds_watched), 0) AS seconds, COALESCE(SUM(p.completions), 0) AS completed,
+            COUNT(p.episode_id) AS started, MAX(p.updated_at) AS last_watch
+          FROM app_user u LEFT JOIN watch_progress p ON p.user_id = u.id
+          GROUP BY u.id ORDER BY seconds DESC, u.username COLLATE NOCASE`).all(),
+        top_episodes: db.prepare(`SELECT e.id, e.number, e.season, e.series_id, s.title AS series_title,
+            COUNT(DISTINCT CASE WHEN p.completions > 0 OR p.seconds_watched >= 60 THEN p.user_id END) AS viewers,
+            COALESCE(SUM(p.completions), 0) AS completions, COALESCE(SUM(p.seconds_watched), 0) AS seconds
+          FROM watch_progress p JOIN episode e ON e.id = p.episode_id JOIN series s ON s.id = e.series_id
+          GROUP BY e.id HAVING seconds > 0 OR completions > 0 ORDER BY viewers DESC, seconds DESC LIMIT 8`).all(),
+        by_series: db.prepare(`SELECT s.id, s.title, COALESCE(SUM(p.seconds_watched), 0) AS seconds, COUNT(DISTINCT p.user_id) AS viewers
+          FROM series s JOIN episode e ON e.series_id = s.id JOIN watch_progress p ON p.episode_id = e.id
+          GROUP BY s.id HAVING seconds > 0 ORDER BY seconds DESC LIMIT 8`).all(),
+      };
+    }
+    const since = `-${days - 1} days`;
+    return {
+      by_user: db.prepare(`SELECT u.id, u.username, u.display_name, u.avatar,
+          COALESCE(SUM(d.seconds), 0) AS seconds, COALESCE(SUM(d.completions), 0) AS completed,
+          COUNT(DISTINCT d.episode_id) AS started, MAX(d.day) AS last_watch
+        FROM app_user u LEFT JOIN watch_daily d ON d.user_id = u.id AND d.day >= date('now', @since)
+        GROUP BY u.id ORDER BY seconds DESC, u.username COLLATE NOCASE`).all({ since }),
+      top_episodes: db.prepare(`SELECT e.id, e.number, e.season, e.series_id, s.title AS series_title,
+          COUNT(DISTINCT CASE WHEN d.completions > 0 OR d.seconds >= 60 THEN d.user_id END) AS viewers,
+          COALESCE(SUM(d.completions), 0) AS completions, COALESCE(SUM(d.seconds), 0) AS seconds
+        FROM watch_daily d JOIN episode e ON e.id = d.episode_id JOIN series s ON s.id = e.series_id
+        WHERE d.day >= date('now', @since)
+        GROUP BY e.id HAVING seconds > 0 OR completions > 0 ORDER BY viewers DESC, seconds DESC LIMIT 8`).all({ since }),
+      by_series: db.prepare(`SELECT s.id, s.title, COALESCE(SUM(d.seconds), 0) AS seconds, COUNT(DISTINCT d.user_id) AS viewers
+        FROM watch_daily d JOIN episode e ON e.id = d.episode_id JOIN series s ON s.id = e.series_id
+        WHERE d.day >= date('now', @since)
+        GROUP BY s.id HAVING seconds > 0 ORDER BY seconds DESC LIMIT 8`).all({ since }),
+    };
+  }
+
   r.get('/admin/overview', async (req, res) => {
+    const days = Number(req.query.days ?? 0);
+    if (![0, 7, 30].includes(days)) throw httpError(400, 'Période invalide (0, 7 ou 30 jours)');
     let disk = null;
     try {
       const st = fs.statfsSync(mediaDir);
@@ -604,21 +673,14 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
       })),
       users: { ...users, admins: users.admins || 0, disabled: users.disabled || 0 },
       stats: {
-        // Temps reellement regarde (envoye par le lecteur), episodes termines, par personne.
-        by_user: db.prepare(`SELECT u.id, u.username, u.display_name, u.avatar,
-            COALESCE(SUM(p.seconds_watched), 0) AS seconds, COALESCE(SUM(p.completions), 0) AS completed,
-            COUNT(p.episode_id) AS started, MAX(p.updated_at) AS last_watch
-          FROM app_user u LEFT JOIN watch_progress p ON p.user_id = u.id
-          GROUP BY u.id ORDER BY seconds DESC, u.username COLLATE NOCASE`).all(),
-        top_episodes: db.prepare(`SELECT e.id, e.number, e.season, e.series_id, s.title AS series_title,
-            COUNT(DISTINCT CASE WHEN p.completions > 0 OR p.seconds_watched >= 60 THEN p.user_id END) AS viewers,
-            COALESCE(SUM(p.completions), 0) AS completions, COALESCE(SUM(p.seconds_watched), 0) AS seconds
-          FROM watch_progress p JOIN episode e ON e.id = p.episode_id JOIN series s ON s.id = e.series_id
-          GROUP BY e.id HAVING seconds > 0 OR completions > 0 ORDER BY viewers DESC, seconds DESC LIMIT 8`).all(),
-        by_series: db.prepare(`SELECT s.id, s.title, COALESCE(SUM(p.seconds_watched), 0) AS seconds, COUNT(DISTINCT p.user_id) AS viewers
-          FROM series s JOIN episode e ON e.series_id = s.id JOIN watch_progress p ON p.episode_id = e.id
-          GROUP BY s.id HAVING seconds > 0 ORDER BY seconds DESC LIMIT 8`).all(),
+        days,
+        ...viewingStats(days),
+        // Temps regarde par jour sur les 30 derniers jours (jours sans visionnage compris, a 0).
+        daily: db.prepare(`WITH RECURSIVE d(day) AS (SELECT date('now', '-29 days') UNION ALL SELECT date(day, '+1 day') FROM d WHERE day < date('now'))
+          SELECT d.day, COALESCE(SUM(w.seconds), 0) AS seconds FROM d LEFT JOIN watch_daily w ON w.day = d.day GROUP BY d.day ORDER BY d.day`).all(),
+        tracked_since: db.prepare('SELECT MIN(day) AS day FROM watch_daily').get().day,
       },
+      backups: { available: !!backupDir, kept: BACKUPS_KEPT, list: listBackups().slice(0, 5) },
       activity,
       server: {
         uptime_seconds: Math.round(os.uptime()),

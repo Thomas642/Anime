@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { useApi } from '../hooks.js';
@@ -21,7 +21,9 @@ function formatDuration(seconds) {
 }
 
 function ago(sqlDate) {
-  const t = Date.parse(`${String(sqlDate).replace(' ', 'T')}Z`);
+  // Date SQLite (« AAAA-MM-JJ HH:MM:SS », UTC) ou ISO complete.
+  const str = String(sqlDate);
+  const t = Date.parse(str.includes('T') ? str : `${str.replace(' ', 'T')}Z`);
   if (Number.isNaN(t)) return '';
   const min = Math.round((Date.now() - t) / 60000);
   if (min < 1) return "à l'instant";
@@ -38,10 +40,21 @@ function Status({ level, children }) {
   return <span className={`status ${level}`}><Icon name={icon} size={14} /> {children}</span>;
 }
 
-export default function Dashboard() {
-  const { data: o, error } = useApi('/admin/overview', { refreshMs: 10000 });
+// Periode des statistiques, memorisee dans ce navigateur.
+const PERIOD_KEY = 'anime:dash-period';
+const PERIODS = [{ days: 7, label: '7 jours' }, { days: 30, label: '30 jours' }, { days: 0, label: 'Tout' }];
+const readPeriod = () => { try { const v = Number(localStorage.getItem(PERIOD_KEY)); return [0, 7, 30].includes(v) ? v : 0; } catch { return 0; } };
 
-  if (error) return <p className="alert">{error.message}</p>;
+export default function Dashboard() {
+  const [days, setDaysState] = useState(readPeriod);
+  const setDays = (d) => { setDaysState(d); try { localStorage.setItem(PERIOD_KEY, String(d)); } catch { /* ignore */ } };
+  const { data, error } = useApi(`/admin/overview?days=${days}`, { refreshMs: 10000 });
+  // Changement de periode : on garde l'affichage precedent pendant le chargement (pas de squelette).
+  const last = useRef(null);
+  if (data) last.current = data;
+  const o = data || last.current;
+
+  if (error && !o) return <p className="alert">{error.message}</p>;
   if (!o) return <div className="dash-grid"><div className="card sk-block dash-hero-card" /><div className="card sk-block" /></div>;
 
   const { disk, media, library, server } = o;
@@ -58,6 +71,10 @@ export default function Dashboard() {
   if (disk && diskLevel !== 'good') alerts.push({ level: diskLevel, text: `Il ne reste que ${formatBytes(disk.free)} sur le disque (${Math.round(freeRatio * 100)} %).` });
   if (failed.length) alerts.push({ level: 'critical', text: `${failed.length} conversion${failed.length > 1 ? 's ont' : ' a'} échoué.` });
   if (o.incomplete.length) alerts.push({ level: 'warning', text: `${o.incomplete.length} envoi${o.incomplete.length > 1 ? 's' : ''} incomplet${o.incomplete.length > 1 ? 's' : ''} (${formatBytes(o.incomplete.reduce((s, x) => s + x.received, 0))} occupés).` });
+  const lastBackup = o.backups?.list?.[0];
+  if (o.backups?.available && (!lastBackup || Date.now() - Date.parse(lastBackup.created_at) > 7 * 86400 * 1000)) {
+    alerts.push({ level: 'warning', text: lastBackup ? `Dernière sauvegarde de la base ${ago(lastBackup.created_at)}.` : 'Aucune sauvegarde de la base sur le serveur.' });
+  }
   if (!server.ffmpeg && server.video_processing) alerts.push({ level: 'warning', text: 'ffmpeg est introuvable : pas de conversion ni de miniature automatique.' });
 
   return (
@@ -140,7 +157,12 @@ export default function Dashboard() {
                       : <span className="muted small">{p.state === 'queued' ? 'En attente' : `${Math.floor(p.progress * 100)} %`}</span>}
                   </div>
                   {p.state === 'running' && <div className="progress"><span style={{ width: `${Math.floor(p.progress * 100)}%` }} /></div>}
-                  {p.state === 'failed' && <p className="small danger-text" title={p.error}>{friendlyError(p.error)}</p>}
+                  {p.state === 'failed' && (
+                    <div className="task-fail">
+                      <p className="small danger-text" title={p.error}>{friendlyError(p.error)}</p>
+                      <RetryButton id={p.id} />
+                    </div>
+                  )}
                   {p.state !== 'failed' && p.reason && <p className="small muted">{p.reason}</p>}
                 </li>
               ))}
@@ -150,9 +172,18 @@ export default function Dashboard() {
 
         {/* ── Statistiques de visionnage ─────────────────────── */}
         <section className="card stats-card">
-          <h2><Icon name="chart" size={18} /> Statistiques de visionnage</h2>
+          <div className="card-head">
+            <h2><Icon name="chart" size={18} /> Statistiques de visionnage</h2>
+            <div className="seg-opts period" role="group" aria-label="Période">
+              {PERIODS.map((p) => (
+                <button key={p.days} type="button" className={days === p.days ? 'sel' : ''} aria-pressed={days === p.days} onClick={() => setDays(p.days)}>{p.label}</button>
+              ))}
+            </div>
+          </div>
+          <DailyChart daily={o.stats.daily} since={o.stats.tracked_since} />
+          {days > 0 && o.stats.tracked_since && <p className="muted small">Le détail par jour est enregistré depuis le {formatDay(o.stats.tracked_since)} ; « Tout » compte aussi le visionnage d'avant.</p>}
           {o.stats.by_user.every((u) => !u.seconds && !u.completed) ? (
-            <p className="empty">Pas encore de visionnage enregistré. Le temps regardé est compté par le lecteur.</p>
+            <p className="empty">{days ? `Aucun visionnage sur les ${days} derniers jours.` : 'Pas encore de visionnage enregistré. Le temps regardé est compté par le lecteur.'}</p>
           ) : (
             <>
               <h3 className="sub-h">Temps regardé par personne</h3>
@@ -243,6 +274,9 @@ export default function Dashboard() {
           </dl>
         </section>
 
+        {/* ── Sauvegardes ────────────────────────────────────── */}
+        {o.backups?.available && <BackupCard backups={o.backups} />}
+
         {/* ── Envois incomplets ──────────────────────────────── */}
         {o.incomplete.length > 0 && <IncompleteCard items={o.incomplete} />}
 
@@ -250,9 +284,14 @@ export default function Dashboard() {
         {library.without_subtitles.length > 0 && (
           <section className="card">
             <h2>Épisodes sans sous-titres <span className="count">{library.without_subtitles.length}</span></h2>
-            <ul className="chip-links">
-              {library.without_subtitles.map((e) => (
-                <li key={e.id}><Link to={`/serie/${e.series_id}`}>{e.series_title} · {episodeLabel({ number: e.number })}</Link></li>
+            <ul className="nosub-list">
+              {groupBySeries(library.without_subtitles).map((g) => (
+                <li key={g.id}>
+                  <details>
+                    <summary><Link to={`/serie/${g.id}`}>{g.title}</Link> <span className="count">{g.episodes.length}</span></summary>
+                    <p className="muted small">{g.episodes.map((e) => episodeLabel({ number: e.number })).join(' · ')}</p>
+                  </details>
+                </li>
               ))}
             </ul>
           </section>
@@ -305,6 +344,82 @@ function IncompleteCard({ items }) {
           </li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+const formatDay = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+
+function groupBySeries(episodes) {
+  const groups = new Map();
+  for (const e of episodes) {
+    if (!groups.has(e.series_id)) groups.set(e.series_id, { id: e.series_id, title: e.series_title, episodes: [] });
+    groups.get(e.series_id).episodes.push(e);
+  }
+  return [...groups.values()].sort((a, b) => b.episodes.length - a.episodes.length);
+}
+
+/** Relance la conversion d'un episode en echec. */
+function RetryButton({ id }) {
+  const [state, setState] = useState(null); // null | 'busy' | message d'erreur
+  async function retry() {
+    setState('busy');
+    try { await api.post(`/episodes/${id}/process`); setState(null); } catch (err) { setState(err.message); }
+  }
+  return (
+    <span className="row-actions start">
+      <button className="ghost-btn small-btn" onClick={retry} disabled={state === 'busy'}>
+        {state === 'busy' ? <span className="spinner" aria-hidden="true" /> : <Icon name="refresh" size={15} />} Relancer
+      </button>
+      {state && state !== 'busy' && <span className="small danger-text" role="alert">{state}</span>}
+    </span>
+  );
+}
+
+/** Temps regarde par jour (30 derniers jours) : barres simples, valeur exacte au survol et pour les lecteurs d'ecran. */
+function DailyChart({ daily, since }) {
+  if (!daily?.length || !since || daily.every((d) => !d.seconds)) return null;
+  const max = Math.max(1, ...daily.map((d) => d.seconds));
+  const total = daily.reduce((t, d) => t + d.seconds, 0);
+  return (
+    <figure className="daily-chart">
+      <figcaption className="sub-h">Temps regardé par jour · 30 derniers jours <span className="muted">({formatDuration(total)})</span></figcaption>
+      <ol className="daily-bars">
+        {daily.map((d) => (
+          <li key={d.day} title={`${formatDay(d.day)} : ${formatDuration(d.seconds)}`}>
+            <span className="sr-only">{formatDay(d.day)} : {formatDuration(d.seconds)}</span>
+            <span className="daily-bar" style={{ height: `${d.seconds ? Math.max(4, pct(d.seconds, max)) : 0}%` }} />
+          </li>
+        ))}
+      </ol>
+      <div className="daily-axis muted small"><span>{formatDay(daily[0].day)}</span><span>Aujourd'hui</span></div>
+    </figure>
+  );
+}
+
+/** Sauvegardes de la base (series, comptes, progression ; pas les videos). */
+function BackupCard({ backups }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const lastB = backups.list[0];
+  async function backupNow() {
+    setBusy(true); setMsg(null);
+    try { const b = await api.post('/admin/backup'); setMsg({ ok: true, text: `Sauvegarde créée (${formatBytes(b.size)}).` }); } catch (err) { setMsg({ ok: false, text: err.message }); } finally { setBusy(false); }
+  }
+  return (
+    <section className="card">
+      <h2>Sauvegardes de la base</h2>
+      <p className="muted small">Séries, épisodes, comptes, progression et statistiques. Les vidéos ne sont pas incluses. Les {backups.kept} plus récentes sont gardées sur le serveur ; <code>deploy/backup.sh</code> en copie aussi une sur la machine hôte.</p>
+      {lastB ? (
+        <dl className="facts">
+          <div><dt>Dernière sauvegarde</dt><dd>{new Date(lastB.created_at).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })} <span className="muted">({ago(lastB.created_at)})</span></dd></div>
+          <div><dt>Taille</dt><dd>{formatBytes(lastB.size)}</dd></div>
+        </dl>
+      ) : <p className="empty">Aucune sauvegarde sur le serveur.</p>}
+      <div className="row-actions start">
+        <button className="ghost-btn" onClick={backupNow} disabled={busy}>{busy ? <span className="spinner" aria-hidden="true" /> : <Icon name="check" size={16} />} Sauvegarder maintenant</button>
+      </div>
+      {msg && <p className={`${msg.ok ? 'notice' : 'alert'} small`} role="status">{msg.text}</p>}
     </section>
   );
 }

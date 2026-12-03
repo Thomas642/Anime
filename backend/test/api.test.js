@@ -280,6 +280,9 @@ test('tableau de bord : reserve aux administrateurs, chiffres coherents', async 
   assert.deepEqual({ received: inc.received, size: inc.size, name: inc.original_name }, { received: 3, size: 10, name: 'moitie.mp4' });
   assert.ok(o.server.cpus >= 1 && o.server.memory.total > 0);
   assert.ok(o.users.total >= 1);
+  // Base en memoire (tests) : pas de dossier de sauvegarde.
+  assert.equal(o.backups.available, false);
+  assert.equal((await call('POST', '/admin/backup')).status, 503);
 
   // Un spectateur n'y a pas acces.
   const adminCookie = cookie;
@@ -287,6 +290,7 @@ test('tableau de bord : reserve aux administrateurs, chiffres coherents', async 
   cookie = '';
   await call('POST', '/auth/login', { username: 'spectateur2', password: 'motdepasse3' });
   assert.equal((await call('GET', '/admin/overview')).status, 403);
+  assert.equal((await call('POST', '/admin/backup')).status, 403);
   cookie = adminCookie;
 });
 
@@ -363,6 +367,18 @@ test('lecteur et bibliotheque : reglages, generique, saisons, ordre, deplacement
   const top = stats.top_episodes.find((x) => x.id === a);
   assert.deepEqual({ viewers: top.viewers, completions: top.completions, seconds: top.seconds }, { viewers: 1, completions: 1, seconds: 150 });
   assert.equal(stats.by_series.find((x) => x.id === s.id).seconds, 150);
+
+  // Statistiques par periode (temps par jour) : 7 jours, 30 jours, historique quotidien
+  const week = (await call('GET', '/admin/overview?days=7')).body.stats;
+  assert.equal(week.days, 7);
+  assert.equal(week.by_user.find((u) => u.username === 'moi').seconds, 150);
+  assert.equal(week.by_user.find((u) => u.username === 'moi').completed, 1);
+  assert.equal(week.daily.length, 30);
+  assert.equal(week.daily.at(-1).seconds, 150);
+  db.prepare("UPDATE watch_daily SET day = date('now', '-10 days')").run();
+  assert.equal((await call('GET', '/admin/overview?days=7')).body.stats.by_user.find((u) => u.username === 'moi').seconds, 0);
+  assert.equal((await call('GET', '/admin/overview?days=30')).body.stats.by_user.find((u) => u.username === 'moi').seconds, 150);
+  assert.equal((await call('GET', '/admin/overview?days=3')).status, 400);
 });
 
 test('nettoyage des envois incomplets anciens et reglage du decor de saison', async () => {

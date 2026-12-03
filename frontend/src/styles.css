@@ -608,6 +608,27 @@ video::cue { background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 1.05em; lin
 .meter.critical span { background: var(--st-critical); }
 .facts { display: grid; gap: 0.75rem; margin: 0; }
 .facts > div { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; align-items: center; }
+.card-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.5rem; }
+.card-head h2 { margin: 0; }
+.seg-opts.period { display: inline-grid; grid-template-columns: repeat(3, auto); padding: 0; }
+.seg-opts.period button { padding: 0.375rem 0.75rem; }
+.task-fail { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.task-fail p { margin: 0; }
+.daily-chart { margin: 0.75rem 0 1rem; }
+.daily-bars { list-style: none; margin: 0.5rem 0 0.25rem; padding: 0; height: 72px; display: grid; grid-template-columns: repeat(30, 1fr); gap: 2px; align-items: end; }
+.daily-bars li { height: 100%; display: flex; align-items: flex-end; border-radius: 2px; background: color-mix(in srgb, var(--data-track) 55%, transparent); }
+.daily-bar { display: block; width: 100%; background: var(--data-1); border-radius: 2px 2px 0 0; }
+.daily-bars li:hover .daily-bar { filter: brightness(1.25); }
+.daily-axis { display: flex; justify-content: space-between; }
+.nosub-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
+.nosub-list summary { cursor: pointer; padding: 0.375rem 0; display: flex; align-items: center; gap: 0.5rem; }
+.nosub-list summary { list-style: none; }
+.nosub-list summary::-webkit-details-marker { display: none; }
+.nosub-list summary::before { content: ""; width: 0.45rem; height: 0.45rem; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform var(--dur-1); flex: none; }
+.nosub-list details[open] summary::before { transform: rotate(45deg); }
+.nosub-list summary a { color: var(--text); text-decoration: none; font-weight: 600; }
+.nosub-list summary a:hover { color: var(--accent); }
+.nosub-list details p { margin: 0 0 0.5rem 1.25rem; }
 .chip-links { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .chip-links li a { display: inline-block; font-size: 0.84rem; padding: 0.25rem 0.75rem; border-radius: var(--radius-full); background: var(--surface-2); border: 1px solid var(--line); }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
