@@ -32,7 +32,7 @@ export function errorFromResponse(status, data, retryAfter = null) {
   let fallback = `Erreur serveur (HTTP ${status})`;
   if (status === 413) fallback = 'Fichier trop volumineux pour le serveur (limite du proxy)';
   // Un 429 sans message JSON vient d'un intermediaire (Cloudflare, nginx), pas de l'API.
-  if (status === 429) fallback = 'Trop de requêtes : le proxy devant le site bloque temporairement les accès';
+  if (status === 429) fallback = 'Trop de requêtes : le proxy devant le site bloque temporairement les accès. Le site réessaie tout seul dans quelques secondes.';
   const err = new ApiError(data?.error || fallback, status, data);
   err.retryAfter = retryAfter;
   return err;
@@ -60,9 +60,13 @@ function fetchCached(path) {
   return p;
 }
 
+// Plusieurs ecritures rapprochees (import de 20 fichiers, miniatures...) ne declenchent qu'un seul rechargement
+// des pages abonnees, au lieu d'une rafale de requetes qui fait bloquer le site par le proxy (429).
+let reloadTimer = null;
 function invalidate() {
   cache.clear();
-  listeners.forEach((fn) => fn());
+  clearTimeout(reloadTimer);
+  reloadTimer = setTimeout(() => { reloadTimer = null; listeners.forEach((fn) => fn()); }, 300);
 }
 
 /** Toute ecriture invalide le cache : les pages abonnees se rechargent. */

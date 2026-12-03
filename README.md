@@ -29,7 +29,7 @@ backend/
   test/                   tests (node:test)
 frontend/
   src/pages/              Bibliothèque, Série (import), Regarder (lecteur)
-  src/uploads.js          file d'envoi : morceaux de 16 Mo, reprise automatique
+  src/uploads.js          file d'envoi : morceaux de 2 à 60 Mo, reprise automatique
   src/files.js            numéro d'épisode deviné depuis le nom du fichier, encodage des sous-titres
 deploy/                   installation, mise à jour, sauvegarde, bloc nginx hôte
 ```
@@ -254,21 +254,26 @@ taille du fichier.
 
 ### Envoi des vidéos
 
-Les vidéos partent par morceaux (`PUT /api/episodes/:id/upload?offset=`) de 2 à 16 Mo : la taille s'adapte au
+Les vidéos partent par morceaux (`PUT /api/episodes/:id/upload?offset=`) de 2 à 60 Mo : la taille s'adapte au
 débit mesuré pour qu'un morceau dure une vingtaine de secondes. Après une coupure réseau, l'envoi reprend tout
 seul à partir du dernier octet reçu (10 essais). Un morceau sans aucune progression pendant 45 s est relancé ;
 côté serveur, un morceau sans octet reçu pendant 60 s est fermé, et un nouveau morceau ferme le précédent resté
 ouvert. Si l'onglet a été fermé, l'épisode affiche « Envoi incomplet » : réimporter le même fichier (même nom,
 même taille) dans la zone d'import, ou cliquer « Reprendre avec le même fichier », reprend l'envoi.
-Si un proxy refuse les morceaux de 16 Mo (réponse 413), le site passe à des morceaux de 2 Mo, plus lents.
+Si un proxy refuse un morceau (réponse 413), la taille maximale est divisée par deux (60, 30, 15… jusqu'à 2 Mo) jusqu'à ce qu'il passe.
+
+**Moins de requêtes** : pendant un import, les créations d'épisodes, sous-titres et miniatures ne rechargent la page
+qu'une fois (rechargements groupés sur 300 ms) ; les pages qui se rafraîchissent seules (conversion, tableau de bord)
+s'arrêtent quand l'onglet est caché. Après un 429 du proxy, une page garde ce qu'elle affiche et réessaie seule
+(délai `Retry-After`, 30 s par défaut).
 
 **Erreur 429 « Trop de requêtes »** : ce code ne vient pas de l'API (qui ne le renvoie qu'après des échecs de
 connexion, avec un message explicite). Il est renvoyé par un intermédiaire devant le site (Cloudflare ou nginx)
 qui limite le nombre de requêtes ; l'envoi d'une vidéo en fait une par morceau. Le site attend alors
 (en-tête `Retry-After` s'il est fourni, sinon 60 s et plus) et reprend tout seul, y compris au chargement
 de la page. Pour l'éviter :
-- relever la limite du nginx de l'hôte (commande plus bas) : les morceaux passent de 2 Mo à 16 Mo,
-  soit 8 fois moins de requêtes ;
+- relever la limite du nginx de l'hôte (commande plus bas) : les morceaux passent de 2 Mo à 60 Mo maximum,
+  soit jusqu'à 30 fois moins de requêtes ;
 - voir dans Cloudflare > Security > Events (ou Analytics) quelle règle a renvoyé le 429, et l'assouplir
   ou l'exclure pour le chemin `/api/episodes/` ;
 - `curl -sI https://gameone-val.com/api/health` : un en-tête `server: cloudflare` indique que Cloudflare est devant.
@@ -308,7 +313,7 @@ bash ~/cals/deploy/update.sh
 - Les clés `GEMINI_*` / `ANTHROPIC_*` de `.env` ne servent plus et peuvent être retirées.
 
 **nginx de l'hôte (mode nginx)** : `update.sh` ne modifie pas `/etc/nginx/sites-available/cals`, qui
-limite les requêtes à 2 Mo. Le site fonctionne quand même (morceaux de 2 Mo, 8 fois plus de requêtes), mais pour des envois plus
+limite les requêtes à 2 Mo. Le site fonctionne quand même (morceaux de 2 Mo, jusqu'à 30 fois plus de requêtes), mais pour des envois plus
 rapides et une lecture en flux direct :
 
 ```bash

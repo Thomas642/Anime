@@ -5,7 +5,9 @@ import { api, errorFromResponse, parseRetryAfter } from './api.js';
 import { thumbnailFromFile } from './thumbs.js';
 
 const MB = 1024 * 1024;
-const BIG_CHUNK = 16 * MB;
+// Plafond d'un morceau : 60 Mo (le serveur accepte 64 Mio, nginx 70 Mo, Cloudflare 100 Mo). Sur une connexion rapide,
+// de gros morceaux font beaucoup moins de requetes (moins de blocages 429 par un proxy) et moins d'attentes entre deux.
+const BIG_CHUNK = 60 * MB;
 // Repli si un proxy refuse les gros morceaux (ex. nginx de l'hote avec client_max_body_size 2M) :
 // juste sous 2 Mo, pour limiter le nombre de requetes.
 const SMALL_CHUNK = 2 * MB - 64 * 1024;
@@ -103,7 +105,11 @@ async function runJob(job) {
       update(job, { state: 'uploading', error: null, received, sent: received });
     } catch (err) {
       if (job.cancelled || err.aborted) return;
-      if (err.status === 413 && Math.min(chunkSize, maxChunk) > SMALL_CHUNK) { maxChunk = SMALL_CHUNK; continue; }
+      // Morceau refuse par un proxy (413) : plafond divise par deux jusqu'a passer (60 -> 30 -> 15... -> 2 Mo).
+      if (err.status === 413 && Math.min(chunkSize, maxChunk) > SMALL_CHUNK) {
+        maxChunk = Math.max(SMALL_CHUNK, Math.floor(Math.min(chunkSize, maxChunk) / 2));
+        continue;
+      }
       if (err.status === 409 && Number.isInteger(err.data?.received)) {
         received = err.data.received;
         update(job, { sent: received, received });
