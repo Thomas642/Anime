@@ -5,6 +5,7 @@ import { useApi } from '../hooks.js';
 import { episodeLabel } from '../files.js';
 import { loadProgress } from '../progress.js';
 import Icon from '../components/Icon.jsx';
+import { confirmDialog, notify, notifyError } from '../components/Dialog.jsx';
 import Thumb from '../components/Thumb.jsx';
 
 const toDate = (sql) => new Date(`${String(sql).replace(' ', 'T')}Z`);
@@ -23,12 +24,15 @@ export default function History() {
   const [busy, setBusy] = useState(false);
 
   async function removeOne(r) {
-    try { await api.del(`/progress/${r.episode_id}`); await loadProgress(); } catch (err) { window.alert(err.message); }
+    try { await api.del(`/progress/${r.episode_id}`); await loadProgress(); } catch (err) { notifyError(err); }
   }
   async function clearAll() {
-    if (!window.confirm('Effacer tout ton historique ? La progression (reprise, épisodes vus) sera remise à zéro.')) return;
+    if (!(await confirmDialog({
+      title: 'Effacer tout ton historique ?', danger: true, confirmLabel: 'Tout effacer',
+      message: 'La progression (reprise, épisodes vus) sera remise à zéro. Impossible d\'annuler.',
+    }))) return;
     setBusy(true);
-    try { await api.del('/me/history'); await loadProgress(); } catch (err) { window.alert(err.message); } finally { setBusy(false); }
+    try { await api.del('/me/history'); await loadProgress(); notify('Historique effacé.'); } catch (err) { notifyError(err); } finally { setBusy(false); }
   }
 
   const groups = [];
