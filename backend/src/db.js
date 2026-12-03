@@ -51,6 +51,8 @@ function migrate(db) {
     ['series', 'loop_file', 'TEXT'],
     // 0 = banniere animee retiree a la main : plus jamais recreee automatiquement pour cette serie.
     ['series', 'loop_auto', 'INTEGER NOT NULL DEFAULT 1'],
+    // Administration des comptes : derniere connexion, appareils connectes.
+    ['app_user', 'last_login_at', 'TEXT'], ['auth_session', 'last_seen_at', 'TEXT'], ['auth_session', 'user_agent', 'TEXT'],
   ];
   for (const [table, col, type] of added) {
     if (!has(table, col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);

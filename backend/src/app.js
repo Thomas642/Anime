@@ -508,11 +508,20 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
   });
 
   // ---------- Comptes (administrateurs) ----------
-  const listUsers = () => db.prepare(`SELECT u.id, u.username, u.display_name, u.role, u.disabled, u.created_at, u.avatar,
-      (SELECT MAX(updated_at) FROM watch_progress p WHERE p.user_id = u.id OR p.user_id IN (SELECT id FROM app_user c WHERE c.parent_id = u.id)) AS last_watch,
-      (SELECT COUNT(*) FROM app_user c WHERE c.parent_id = u.id) AS profile_count
-    FROM app_user u WHERE u.parent_id IS NULL ORDER BY u.role, u.username COLLATE NOCASE`).all()
-    .map((u) => ({ ...u, disabled: !!u.disabled, avatar: u.avatar ? JSON.parse(u.avatar) : null }));
+  const listUsers = () => {
+    const profiles = db.prepare(`SELECT c.id, c.parent_id, c.display_name, c.avatar, c.created_at,
+        (SELECT MAX(updated_at) FROM watch_progress p WHERE p.user_id = c.id) AS last_watch,
+        (SELECT COALESCE(SUM(seconds_watched), 0) FROM watch_progress p WHERE p.user_id = c.id) AS seconds
+      FROM app_user c WHERE c.parent_id IS NOT NULL ORDER BY c.id`).all()
+      .map((p) => ({ ...p, avatar: p.avatar ? JSON.parse(p.avatar) : null }));
+    return db.prepare(`SELECT u.id, u.username, u.display_name, u.role, u.disabled, u.created_at, u.avatar, u.last_login_at,
+        (SELECT MAX(updated_at) FROM watch_progress p WHERE p.user_id = u.id OR p.user_id IN (SELECT id FROM app_user c WHERE c.parent_id = u.id)) AS last_watch,
+        (SELECT MAX(last_seen_at) FROM auth_session s WHERE s.user_id = u.id) AS last_seen_at,
+        (SELECT COUNT(*) FROM auth_session s WHERE s.user_id = u.id AND s.expires_at > datetime('now')) AS session_count,
+        (SELECT COUNT(*) FROM app_user c WHERE c.parent_id = u.id) AS profile_count
+      FROM app_user u WHERE u.parent_id IS NULL ORDER BY u.role, u.username COLLATE NOCASE`).all()
+      .map((u) => ({ ...u, disabled: !!u.disabled, avatar: u.avatar ? JSON.parse(u.avatar) : null, profiles: profiles.filter((p) => p.parent_id === u.id) }));
+  };
   const activeAdmins = () => db.prepare("SELECT COUNT(*) AS n FROM app_user WHERE role = 'admin' AND disabled = 0 AND parent_id IS NULL").get().n;
   const getUser = (uid) => db.prepare('SELECT * FROM app_user WHERE id = ? AND parent_id IS NULL').get(uid);
   const displayName = (v) => text(v, { field: 'Nom affiché', max: 60 });
@@ -522,6 +531,33 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
   };
 
   r.get('/users', (req, res) => res.json(listUsers()));
+
+  // Appareils connectes d'un compte (sessions), et deconnexion a distance.
+  const sessionsOf = (uid, currentId) => db.prepare(`SELECT rowid AS id, created_at, last_seen_at, expires_at, persistent, user_agent
+      FROM auth_session WHERE user_id = ? AND expires_at > datetime('now') ORDER BY COALESCE(last_seen_at, created_at) DESC`).all(uid)
+    .map((x) => ({ ...x, persistent: !!x.persistent, current: x.id === currentId }));
+  const currentSessionId = (req) => req.user.session_id;
+  r.get('/users/:id/sessions', (req, res) => {
+    const u = getUser(id(req.params.id));
+    if (!u) throw notFound('Compte');
+    res.json(sessionsOf(u.id, currentSessionId(req)));
+  });
+  // Toutes les sessions du compte (sauf celle en cours, si c'est le sien).
+  r.delete('/users/:id/sessions', (req, res) => {
+    const u = getUser(id(req.params.id));
+    if (!u) throw notFound('Compte');
+    const info = db.prepare('DELETE FROM auth_session WHERE user_id = ? AND rowid != ?').run(u.id, currentSessionId(req) ?? -1);
+    res.json({ deleted: info.changes });
+  });
+  r.delete('/users/:id/sessions/:sid', (req, res) => {
+    const u = getUser(id(req.params.id));
+    if (!u) throw notFound('Compte');
+    const sid = id(req.params.sid);
+    if (sid === currentSessionId(req)) throw httpError(409, 'C\'est la session en cours : utilise « Déconnexion »');
+    const info = db.prepare('DELETE FROM auth_session WHERE user_id = ? AND rowid = ?').run(u.id, sid);
+    if (!info.changes) throw notFound('Session');
+    res.status(204).end();
+  });
 
   // Nettoyage : episodes dont l'envoi s'est arrete depuis plus de N heures (24 par defaut), fichiers partiels compris.
   r.delete('/admin/incomplete', (req, res) => {

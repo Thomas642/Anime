@@ -110,13 +110,18 @@ export function createAuth(db) {
   function currentUser(req) {
     const token = parseCookies(req.headers.cookie)[COOKIE];
     if (!token) return null;
-    const account = db.prepare(`SELECT u.*, s.profile_id AS session_profile, s.token_hash AS session_hash FROM auth_session s
+    const account = db.prepare(`SELECT u.*, s.profile_id AS session_profile, s.token_hash AS session_hash, s.rowid AS session_id,
+        s.last_seen_at AS session_seen FROM auth_session s
       JOIN app_user u ON u.id = s.user_id
       WHERE s.token_hash = ? AND s.expires_at > datetime('now') AND u.disabled = 0`).get(sha256(token));
     if (!account) return null;
+    // Derniere activite de l'appareil (liste des sessions de l'administration) : ecrite au plus toutes les 5 min.
+    if (!account.session_seen || Date.parse(`${account.session_seen.replace(' ', 'T')}Z`) < Date.now() - 5 * 60000) {
+      db.prepare("UPDATE auth_session SET last_seen_at = datetime('now') WHERE token_hash = ?").run(account.session_hash);
+    }
     if (account.session_profile) {
       const p = db.prepare('SELECT * FROM app_user WHERE id = ? AND parent_id = ? AND disabled = 0').get(account.session_profile, account.id);
-      if (p) return { ...p, account_id: account.id, session_hash: account.session_hash };
+      if (p) return { ...p, account_id: account.id, session_hash: account.session_hash, session_id: account.session_id };
     }
     return { ...account, account_id: account.id };
   }
@@ -149,8 +154,10 @@ export function createAuth(db) {
     fails.delete(ip);
     const token = crypto.randomBytes(32).toString('base64url');
     const days = remember ? LONG_SESSION_DAYS : SHORT_SESSION_DAYS;
-    db.prepare("INSERT INTO auth_session (token_hash, expires_at, persistent, user_id) VALUES (?, datetime('now', ?), ?, ?)")
-      .run(sha256(token), `+${days} days`, remember ? 1 : 0, user.id);
+    const agent = String(req.headers['user-agent'] || '').slice(0, 300) || null;
+    db.prepare(`INSERT INTO auth_session (token_hash, expires_at, persistent, user_id, user_agent, last_seen_at)
+      VALUES (?, datetime('now', ?), ?, ?, ?, datetime('now'))`).run(sha256(token), `+${days} days`, remember ? 1 : 0, user.id, agent);
+    db.prepare("UPDATE app_user SET last_login_at = datetime('now') WHERE id = ?").run(user.id);
     db.prepare("DELETE FROM auth_session WHERE expires_at <= datetime('now')").run();
     res.setHeader('Set-Cookie', cookieHeader(token, { maxAgeSeconds: remember ? days * 86400 : undefined, secure: isSecure(req) }));
     return publicUser(user);

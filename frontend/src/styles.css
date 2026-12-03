@@ -490,6 +490,20 @@ a.episode-title:hover { color: var(--accent); }
 .role-badge { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.75rem; font-weight: 700; padding: 0.25rem 0.5rem; border-radius: var(--radius-full); background: rgba(255, 255, 255, 0.07); color: var(--muted); }
 .role-badge.admin { background: var(--accent-soft); color: #ffc4d4; }
 .user-actions { display: flex; align-items: center; gap: 0.25rem; }
+.user-facts { display: flex; flex-wrap: wrap; gap: 0.125rem 0.75rem; color: var(--muted); margin-top: 0.125rem; }
+.user-facts span + span::before { content: "·"; margin-right: 0.75rem; opacity: 0.6; }
+@media (max-width: 640px) { .user-facts { flex-direction: column; } .user-facts span + span::before { content: none; } }
+.device-list .grow > .muted { display: block; }
+.profile-chips { list-style: none; margin: 0.75rem 0 0; padding: 0 0 0 calc(44px + 1rem); display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.profile-chips li { display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0.75rem 0.25rem 0.25rem; border-radius: var(--radius-full);
+  background: var(--surface-2); border: 1px solid var(--line); font-size: 0.84rem; font-weight: 600; }
+.profile-chips li .muted { font-weight: 400; font-size: 0.78rem; }
+@media (max-width: 640px) { .profile-chips { padding-left: 0; } }
+.devices { margin-top: 0.75rem; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0.75rem 1rem; }
+.device-list { list-style: none; margin: 0.25rem 0 0; padding: 0; display: flex; flex-direction: column; }
+.device-list li { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 0; border-top: 1px solid var(--line); }
+.device-list li:first-child { border-top: none; }
+.pw-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
 .user-edit { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 
 /* ─── Envois en cours ────────────────────────────────────────────────────── */

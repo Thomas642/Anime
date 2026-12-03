@@ -225,6 +225,32 @@ test('comptes : creation par un admin, spectateur en lecture seule, progression 
 
   // La progression est propre a chaque compte.
   cookie = adminCookie;
+
+  // Appareils connectes : liste, derniere connexion, deconnexion a distance d'une session puis de toutes.
+  const second = await call('POST', '/auth/login', { username: 'lea', password: 'nouveau-mdp' }, { withCookie: false, headers: { 'User-Agent': 'Test/1.0 (Android)' } });
+  const secondCookie = second.headers.get('set-cookie').split(';')[0];
+  const leaRow = (await call('GET', '/users')).body.find((u) => u.id === created.body.id);
+  assert.ok(leaRow.last_login_at);
+  assert.ok(leaRow.session_count >= 1);
+  assert.deepEqual(leaRow.profiles, []);
+  let sessions = (await call('GET', `/users/${created.body.id}/sessions`)).body;
+  const androidSession = sessions.find((x) => x.user_agent === 'Test/1.0 (Android)');
+  assert.ok(androidSession && androidSession.current === false && androidSession.last_seen_at);
+  assert.equal((await call('DELETE', `/users/${created.body.id}/sessions/${androidSession.id}`)).status, 204);
+  assert.equal((await call('GET', '/series', undefined, { withCookie: false, headers: { Cookie: secondCookie } })).status, 401);
+  const mine = (await call('GET', '/auth/status')).body.user;
+  const own = (await call('GET', `/users/${mine.id}/sessions`)).body.find((x) => x.current);
+  assert.ok(own);
+  assert.equal((await call('DELETE', `/users/${mine.id}/sessions/${own.id}`)).status, 409);
+  await call('DELETE', `/users/${mine.id}/sessions`); // garde la session en cours
+  assert.equal((await call('GET', '/series')).status, 200);
+  sessions = (await call('GET', `/users/${created.body.id}/sessions`)).body;
+  assert.ok(sessions.length >= 1); // session ouverte plus haut (spectateur)
+  assert.ok((await call('DELETE', `/users/${created.body.id}/sessions`)).body.deleted >= 1);
+  assert.deepEqual((await call('GET', `/users/${created.body.id}/sessions`)).body, []);
+  // Reconnexion du spectateur pour la suite du test (desactivation).
+  const relog = await call('POST', '/auth/login', { username: 'lea', password: 'nouveau-mdp' }, { withCookie: false });
+  login.headers = relog.headers;
   assert.deepEqual((await call('GET', '/progress')).body, []);
 
   // Desactivation : le spectateur est deconnecte et ne peut plus se connecter.
