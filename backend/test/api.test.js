@@ -466,3 +466,44 @@ test('profils « Qui regarde ? », avatars, historique, top 10', async () => {
   assert.equal((await call('DELETE', `/me/profiles/${kid.id}`)).status, 204);
   assert.equal((await call('GET', '/auth/status')).body.profiles.length, 1);
 });
+
+test('actions groupees sur les episodes et journal d administration', async () => {
+  const mkSeries = async (title) => (await call('POST', '/series', { title })).body;
+  const a = await mkSeries('Groupe A');
+  const b = await mkSeries('Groupe B');
+  const mk = async (n) => {
+    const e = (await call('POST', `/series/${a.id}/episodes`, { filename: `g${n}.mp4`, size: 2, number: n })).body;
+    await call('PUT', `/episodes/${e.id}/upload?offset=0`, undefined, { raw: Buffer.from('xy'), headers: { 'Content-Type': 'application/octet-stream' } });
+    return e.id;
+  };
+  const [e1, e2, e3] = [await mk(1), await mk(2), await mk(3)];
+
+  assert.equal((await call('POST', '/episodes/bulk', { ids: [], action: 'delete' })).status, 400);
+  assert.equal((await call('POST', '/episodes/bulk', { ids: [e1, 999999], action: 'delete' })).status, 404);
+  assert.equal((await call('POST', '/episodes/bulk', { ids: [e1], action: 'rien' })).status, 400);
+
+  assert.deepEqual((await call('POST', '/episodes/bulk', { ids: [e1, e2], action: 'season', season: 2 })).body, { count: 2 });
+  assert.deepEqual((await call('GET', `/series/${a.id}`)).body.episodes.map((e) => [e.id, e.season]), [[e3, 1], [e1, 2], [e2, 2]]);
+  assert.equal((await call('POST', '/episodes/bulk', { ids: [e2], action: 'move', series_id: b.id })).body.count, 1);
+  assert.deepEqual((await call('GET', `/series/${b.id}`)).body.episodes.map((e) => [e.id, e.season]), [[e2, 2]]);
+  const del = (await call('POST', '/episodes/bulk', { ids: [e1, e3], action: 'delete' })).body;
+  assert.deepEqual(del, { count: 2, freed_bytes: 4 });
+  assert.deepEqual((await call('GET', `/series/${a.id}`)).body.episodes, []);
+
+  // Journal : actions reussies seulement, plus recentes d'abord, cible lue avant la suppression.
+  await call('DELETE', `/series/${b.id}`);
+  const { entries, more } = (await call('GET', '/admin/log?limit=5')).body;
+  assert.equal(more, true);
+  assert.deepEqual(entries.slice(0, 4).map((x) => [x.action, x.target]), [
+    ['Série supprimée', 'Groupe B'],
+    ['2 épisodes supprimés', 'Groupe A'],
+    ['1 épisode déplacé', 'Groupe A → Groupe B'],
+    ['2 épisodes passés en saison 2', 'Groupe A'],
+  ]);
+  assert.ok(entries.every((x) => x.user_name));
+  const older = (await call('GET', `/admin/log?limit=50&before=${entries.at(-1).id}`)).body.entries;
+  assert.ok(older.length > 0 && older.every((x) => x.id < entries.at(-1).id));
+  assert.ok(older.some((x) => x.action === 'Série créée' && x.target === 'Groupe A'));
+  // Les erreurs (404, 400) ne sont pas notees.
+  assert.ok(!older.some((x) => x.action === 'Épisode supprimé' && x.target === 'Épisode 999999'));
+});

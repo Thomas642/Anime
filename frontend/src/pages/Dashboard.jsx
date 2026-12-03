@@ -275,6 +275,9 @@ export default function Dashboard() {
           </dl>
         </section>
 
+        {/* ── Journal ────────────────────────────────────────── */}
+        <AdminLog />
+
         {/* ── Sauvegardes ────────────────────────────────────── */}
         {o.backups?.available && <BackupCard backups={o.backups} />}
 
@@ -401,6 +404,48 @@ function DailyChart({ daily, since }) {
       </ol>
       <div className="daily-axis muted small"><span>{formatDay(daily[0].day)}</span><span>Aujourd'hui</span></div>
     </figure>
+  );
+}
+
+/** Journal d'administration : qui a modifie quoi, et quand (les plus recentes d'abord). */
+function AdminLog() {
+  const { data } = useApi('/admin/log?limit=12');
+  const [older, setOlder] = useState([]);
+  const [more, setMore] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const entries = [...(data?.entries || []), ...older.filter((x) => !(data?.entries || []).some((y) => y.id === x.id))];
+  const hasMore = more ?? data?.more;
+
+  async function loadMore() {
+    setBusy(true);
+    try {
+      const r = await api.get(`/admin/log?limit=30&before=${entries.at(-1).id}`);
+      setOlder((cur) => [...cur, ...r.entries]);
+      setMore(r.more);
+    } finally { setBusy(false); }
+  }
+
+  return (
+    <section className="card">
+      <h2>Journal d'administration</h2>
+      {!data ? <div className="sk-line w50" /> : entries.length === 0 ? <p className="empty">Aucune modification enregistrée pour l'instant.</p> : (
+        <ul className="admin-log">
+          {entries.map((x) => (
+            <li key={x.id}>
+              <div className="grow">
+                <strong>{x.action}</strong>{x.target && <span> · {x.target}</span>}
+                {x.detail && <span className="muted"> ({x.detail})</span>}
+                <span className="muted small log-who">par {x.user_name}</span>
+              </div>
+              <span className="muted small nowrap" title={new Date(`${x.at.replace(' ', 'T')}Z`).toLocaleString('fr-FR')}>{ago(x.at)}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {hasMore && entries.length > 0 && (
+        <button className="link small" onClick={loadMore} disabled={busy}>{busy ? 'Chargement…' : 'Afficher les plus anciennes'}</button>
+      )}
+    </section>
   );
 }
 

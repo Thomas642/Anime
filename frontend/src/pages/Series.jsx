@@ -45,10 +45,12 @@ export default function Series({ user }) {
 
   const [season, setSeason] = useState(null);
   const [dragId, setDragId] = useState(null);
+  const [selected, setSelected] = useState(() => new Set()); // actions groupees (mode gestion)
 
   // Pendant une conversion, la page se rafraichit toute seule (progression, miniature, pistes extraites).
   useEffect(() => { setPoll(!!series?.episodes.some((e) => isProcessing(e))); }, [series]);
-  useEffect(() => { setSeason(null); }, [id]);
+  useEffect(() => { setSeason(null); setSelected(new Set()); }, [id]);
+  useEffect(() => { if (!manage) setSelected(new Set()); }, [manage]);
 
   if (error) return <><BackLink /><p className="alert">{error.message}</p></>;
   if (!series) return <SeriesSkeleton />;
@@ -179,12 +181,18 @@ export default function Series({ user }) {
           <ul className="episode-list">
             {shown.map((e, i) => (
               <EpisodeRow key={e.id} episode={e} series={series} manage={manage} job={jobs.find((j) => j.episodeId === e.id)}
+                checked={selected.has(e.id)}
+                onToggle={() => setSelected((cur) => { const n = new Set(cur); if (n.has(e.id)) n.delete(e.id); else n.add(e.id); return n; })}
                 dragging={dragId === e.id} onDragStart={() => setDragId(e.id)} onDrop={() => dropOn(e.id)} onDragEnd={() => setDragId(null)}
                 onMove={(d) => moveBy(e, d)} first={i === 0} last={i === shown.length - 1} info={info(e)} activeSeason={current} />
             ))}
           </ul>
         )}
       </section>
+      {manage && selected.size > 0 && (
+        <BulkBar series={series} ids={[...selected].filter((x) => episodes.some((e) => e.id === x))} shown={shown}
+          onSelectAll={() => setSelected(new Set(shown.map((e) => e.id)))} onClear={() => setSelected(new Set())} />
+      )}
       {series.anilist_id && (
         <p className="source-note muted small">
           Genres, année{series.description ? ' et synopsis' : ''} : fiche <a href={`https://anilist.co/anime/${series.anilist_id}`} target="_blank" rel="noreferrer noopener">AniList</a>.
@@ -580,7 +588,61 @@ function EditSeries({ series, onClose }) {
   );
 }
 
-function EpisodeRow({ episode: e, series, manage, job, dragging, onDragStart, onDrop, onDragEnd, onMove, first, last, info }) {
+/** Barre des actions groupees : saison, deplacement vers une autre serie, suppression. */
+function BulkBar({ series, ids, shown, onSelectAll, onClear }) {
+  const { data: allSeries } = useApi('/series');
+  const [target, setTarget] = useState('');
+  const [busy, setBusy] = useState(false);
+  const n = ids.length;
+  const label = `${n} épisode${n > 1 ? 's' : ''}`;
+  const others = (allSeries || []).filter((x) => x.id !== series.id);
+
+  async function run(body, done) {
+    setBusy(true);
+    try { const r = await api.post('/episodes/bulk', { ids, ...body }); notify(done(r)); onClear(); } catch (err) { notifyError(err); } finally { setBusy(false); }
+  }
+  async function changeSeason() {
+    const v = await promptDialog({ title: `Changer la saison de ${label}`, label: 'Numéro de saison (ou d\'arc)', value: '2', confirmLabel: 'Appliquer', maxLength: 3 });
+    if (v === null) return;
+    run({ action: 'season', season: Number(v) }, () => `${label} en ${seasonName(series, Number(v)).toLowerCase()}.`);
+  }
+  async function move() {
+    const dest = others.find((x) => x.id === Number(target));
+    if (!dest) return;
+    if (!(await confirmDialog({ title: `Déplacer ${label} vers « ${dest.title} » ?`, message: 'Ils gardent leur numéro, leur saison et leurs sous-titres.', confirmLabel: 'Déplacer' }))) return;
+    run({ action: 'move', series_id: dest.id }, () => `${label} déplacé${n > 1 ? 's' : ''} vers « ${dest.title} ».`);
+  }
+  async function remove() {
+    if (!(await confirmDialog({
+      title: `Supprimer ${label} ?`, danger: true, confirmLabel: 'Supprimer',
+      message: 'Les vidéos, miniatures et sous-titres seront effacés du serveur, ainsi que la progression de chacun sur ces épisodes.',
+    }))) return;
+    run({ action: 'delete' }, (r) => `${label} supprimé${n > 1 ? 's' : ''}, ${formatBytes(r.freed_bytes)} libérés.`);
+  }
+
+  return (
+    <div className="bulk-bar" role="region" aria-label="Actions sur la sélection">
+      <strong>{label} sélectionné{n > 1 ? 's' : ''}</strong>
+      {n < shown.length && <button className="link small" onClick={onSelectAll}>Tout sélectionner ({shown.length})</button>}
+      <button className="link small" onClick={onClear}>Désélectionner</button>
+      <span className="bulk-actions">
+        <button className="ghost-btn small-btn" onClick={changeSeason} disabled={busy}><Icon name="edit" size={14} /> Saison…</button>
+        {others.length > 0 && (
+          <span className="bulk-move">
+            <select value={target} onChange={(ev) => setTarget(ev.target.value)} aria-label="Série de destination" disabled={busy}>
+              <option value="">Déplacer vers…</option>
+              {others.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}
+            </select>
+            <button className="ghost-btn small-btn" onClick={move} disabled={busy || !target}>Déplacer</button>
+          </span>
+        )}
+        <button className="ghost-btn small-btn danger" onClick={remove} disabled={busy}>{busy ? <span className="spinner" /> : <Icon name="trash" size={14} />} Supprimer</button>
+      </span>
+    </div>
+  );
+}
+
+function EpisodeRow({ episode: e, series, manage, job, dragging, onDragStart, onDrop, onDragEnd, onMove, first, last, info, checked, onToggle }) {
   const [editing, setEditing] = useState(false);
   const [number, setNumber] = useState(e.number ?? '');
   const [title, setTitle] = useState(e.title || '');
@@ -668,9 +730,10 @@ function EpisodeRow({ episode: e, series, manage, job, dragging, onDragStart, on
   } : {};
 
   return (
-    <li className={`episode-row${ready ? '' : ' pending'}${dragging ? ' dragging' : ''}${over ? ' drop-over' : ''}`} {...dnd}>
+    <li className={`episode-row${ready ? '' : ' pending'}${dragging ? ' dragging' : ''}${over ? ' drop-over' : ''}${checked ? ' selected' : ''}`} {...dnd}>
       {manage && !editing && (
         <div className="reorder">
+          <input type="checkbox" className="select-ep" checked={!!checked} onChange={onToggle} aria-label={`Sélectionner ${episodeLabel(e)}`} title="Sélectionner (actions groupées)" />
           <span className="grip" title="Glisser pour changer l'ordre" aria-hidden="true"><Icon name="grip" size={18} /></span>
           <button className="icon-btn ghost tiny" onClick={() => onMove?.(-1)} disabled={first} aria-label="Monter"><Icon name="chevronUp" size={14} /></button>
           <button className="icon-btn ghost tiny" onClick={() => onMove?.(1)} disabled={last} aria-label="Descendre"><Icon name="chevronDown" size={14} /></button>

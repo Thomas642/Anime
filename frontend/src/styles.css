@@ -1134,3 +1134,20 @@ main:focus { outline: none; } /* focus deplace par programme au changement de pa
 .notice-toast.error { border-color: color-mix(in srgb, var(--danger) 60%, transparent); }
 .notice-toast.error .icon { color: var(--danger); }
 @media (prefers-reduced-motion: reduce) { .app-dialog[open], .notice-toast { animation: none; } }
+
+/* ─── Actions groupees (page serie) et journal (tableau de bord) ────────── */
+.select-ep { margin-bottom: 0.25rem; cursor: pointer; }
+.episode-row.selected { background: var(--accent-soft); border-radius: var(--radius); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.bulk-bar {
+  position: sticky; bottom: 1rem; z-index: 40; margin: 1rem 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem;
+  padding: 0.75rem 1rem; border-radius: var(--radius); border: 1px solid var(--line-strong);
+  background: rgba(22, 20, 30, 0.96); backdrop-filter: blur(14px); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+.bulk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; }
+.bulk-move { display: inline-flex; gap: 0.25rem; align-items: center; }
+.bulk-move select { width: auto; max-width: 220px; padding-top: 0.375rem; padding-bottom: 0.375rem; font-size: 0.86rem; }
+@media (max-width: 640px) { .bulk-actions { margin-left: 0; } .bulk-bar { bottom: 0.5rem; } }
+.admin-log { list-style: none; margin: 0 0 0.5rem; padding: 0; }
+.admin-log li { display: flex; gap: 0.75rem; align-items: baseline; padding: 0.5rem 0; border-top: 1px solid var(--line); font-size: 0.9rem; }
+.admin-log li:first-child { border-top: none; }
+.log-who { display: block; }

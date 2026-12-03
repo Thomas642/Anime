@@ -80,6 +80,17 @@ CREATE TABLE IF NOT EXISTS watch_daily (
 );
 CREATE INDEX IF NOT EXISTS idx_watch_daily_day ON watch_daily(day);
 
+-- Journal des actions d'administration (qui a modifie quoi, et quand). Les plus anciennes sont effacees au-dela de 2000.
+CREATE TABLE IF NOT EXISTS admin_log (
+  id        INTEGER PRIMARY KEY,
+  at        TEXT NOT NULL DEFAULT (datetime('now')),
+  user_id   INTEGER,                        -- pas de cle etrangere : l'entree reste si le compte est supprime
+  user_name TEXT NOT NULL,
+  action    TEXT NOT NULL,
+  target    TEXT,
+  detail    TEXT
+);
+
 -- Ancienne authentification a identifiant unique : conservee pour la migration vers app_user.
 CREATE TABLE IF NOT EXISTS auth_user (
   id            INTEGER PRIMARY KEY CHECK (id = 1),
