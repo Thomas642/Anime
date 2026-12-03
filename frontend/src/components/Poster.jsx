@@ -15,7 +15,7 @@ export default function Poster({ series, className = '' }) {
   const size = longest > 11 || title.length > 34 ? 'xs' : longest > 8 || title.length > 22 ? 'sm' : title.length > 12 ? 'md' : 'lg';
   const accent = series.accent || `hsl(${hueOf(title)} 70% 58%)`;
   return (
-    <div className={`poster poster-gen ${className}`} style={{ '--pc': accent, '--h': hueOf(title) }} role="img" aria-label={title}>
+    <div className={`poster poster-gen ${className}`} style={{ '--pc': accent, '--h': hueOf(title), '--chars': Math.max(4, longest) }} role="img" aria-label={title}>
       <span className="pg-glow" aria-hidden="true" />
       <span className="pg-stripes" aria-hidden="true" />
       <span className={`pg-title ${size}`}>{title}</span>

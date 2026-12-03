@@ -113,8 +113,8 @@ function Shell({ user, profiles, onLogout, onSwitchProfile }) {
   const isAdmin = user.role === 'admin';
   const settings = useSettings();
   const season = currentSeason();
-  // Decor de saison : jamais pendant la lecture d'un episode.
-  const showSeason = settings.seasonal !== false && !location.pathname.startsWith('/regarder');
+  // Decor de saison : jamais pendant la lecture d'un episode, ni sur les pages d'administration (chiffres lisibles).
+  const showSeason = settings.seasonal !== false && !location.pathname.startsWith('/regarder') && !location.pathname.startsWith('/admin');
   // Nouvelle page : retour en haut immediat (sinon scroll-behavior: smooth fait defiler toute la page),
   // puis focus clavier et lecteur d'ecran sur le contenu (sauf au premier affichage).
   useEffect(() => {

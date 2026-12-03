@@ -277,6 +277,8 @@ function ManagePanel({ series }) {
   const coverInput = useRef(null);
   const jobs = useUploads();
   const episodes = series.episodes;
+  // Serie deja remplie : zone d'import reduite a une ligne, pour que la liste des episodes reste visible.
+  const compact = episodes.length > 0;
 
   /** Videos : un episode par fichier (ou reprise d'un envoi incomplet du meme fichier). Sous-titres : par numero. */
   async function importFiles(fileList) {
@@ -376,7 +378,7 @@ function ManagePanel({ series }) {
       {loopOpen && <LoopPanel series={series} onClose={() => setLoopOpen(false)} />}
 
       <div
-        className={`dropzone${dragOver ? ' over' : ''}`}
+        className={`dropzone${compact ? ' compact' : ''}${dragOver ? ' over' : ''}`}
         onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
         onDragLeave={() => setDragOver(false)}
         onDrop={(e) => { e.preventDefault(); setDragOver(false); if (!busy) importFiles(e.dataTransfer.files); }}
@@ -388,9 +390,13 @@ function ManagePanel({ series }) {
         <input ref={input} type="file" multiple accept={ACCEPT_ALL} hidden
           onChange={(e) => { importFiles(e.target.files); e.target.value = ''; }} />
         <span className="drop-icon">{busy ? <span className="spinner" /> : <Icon name="upload" size={26} />}</span>
+        {compact ? (
+          <span><strong>Ajouter des vidéos ou des sous-titres</strong><br /><span className="muted small">Glisse les fichiers ici ou clique pour les choisir</span></span>
+        ) : (<>
         <strong>Glisse ici des vidéos ou des sous-titres</strong>
         <span className="muted small">ou clique pour choisir · vidéos : {VIDEO_EXT.join(', ')} · sous-titres : {SUBTITLE_EXT.join(', ')}</span>
         <span className="muted small">Le numéro d'épisode est lu dans le nom du fichier (« Titre - 03.mp4 », « Titre - 03.srt »). Réimporter une vidéo dont l'envoi s'est arrêté le reprend.</span>
+        </>)}
       </div>
 
       {report && (
