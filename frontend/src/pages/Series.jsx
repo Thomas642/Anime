@@ -74,7 +74,7 @@ export default function Series({ user }) {
   }
 
   async function toggleList() {
-    try { await api[series.in_list ? 'del' : 'put'](`/watchlist/${series.id}`); } catch (err) { window.alert(err.message); }
+    try { await api[series.in_list ? 'del' : 'put'](`/watchlist/${series.id}`); } catch (err) { notifyError(err); }
   }
 
   async function renameSeason() {

@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { api } from '../api.js';
 import { useApi } from '../hooks.js';
 import Icon from '../components/Icon.jsx';
+import { confirmDialog, notify, notifyError } from '../components/Dialog.jsx';
 import Avatar, { AvatarPicker } from '../components/Avatar.jsx';
 
 export default function Account({ user }) {
@@ -114,8 +115,11 @@ function AnimatedAvatar({ profileId, avatar, onChange }) {
 function ProfileRow({ profile }) {
   const [editing, setEditing] = useState(false);
   async function remove() {
-    if (!window.confirm(`Supprimer le profil « ${profile.name} » ? Sa progression, sa liste et son historique seront effacés.`)) return;
-    try { await api.del(`/me/profiles/${profile.id}`); } catch (err) { window.alert(err.message); }
+    if (!(await confirmDialog({
+      title: `Supprimer le profil « ${profile.name} » ?`, danger: true, confirmLabel: 'Supprimer le profil',
+      message: 'Sa progression, sa liste et son historique seront effacés. Impossible d\'annuler.',
+    }))) return;
+    try { await api.del(`/me/profiles/${profile.id}`); notify(`Profil « ${profile.name} » supprimé.`); } catch (err) { notifyError(err); }
   }
   return (
     <li className="profile-row">
