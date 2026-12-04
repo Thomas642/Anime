@@ -91,6 +91,21 @@ CREATE TABLE IF NOT EXISTS admin_log (
   detail    TEXT
 );
 
+-- Demandes d'animes : un spectateur propose un titre, un administrateur la marque ajoutee ou refusee.
+CREATE TABLE IF NOT EXISTS anime_request (
+  id          INTEGER PRIMARY KEY,
+  user_id     INTEGER NOT NULL REFERENCES app_user(id) ON DELETE CASCADE,
+  title       TEXT NOT NULL,
+  note        TEXT,
+  status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'added', 'refused')),
+  reply       TEXT,                         -- reponse de l'administrateur
+  series_id   INTEGER REFERENCES series(id) ON DELETE SET NULL,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  handled_at  TEXT,
+  handled_by  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_request_user ON anime_request(user_id);
+
 -- Ancienne authentification a identifiant unique : conservee pour la migration vers app_user.
 CREATE TABLE IF NOT EXISTS auth_user (
   id            INTEGER PRIMARY KEY CHECK (id = 1),

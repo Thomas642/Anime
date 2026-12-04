@@ -6,6 +6,7 @@ import { episodeLabel, formatBytes, friendlyError } from '../files.js';
 import Icon from '../components/Icon.jsx';
 import Avatar from '../components/Avatar.jsx';
 import { confirmDialog } from '../components/Dialog.jsx';
+import { RequestItem } from './Requests.jsx';
 
 // Seuils d'espace libre (part du disque) : en dessous, alerte.
 const WARN_FREE = 0.15;
@@ -46,7 +47,7 @@ const PERIOD_KEY = 'anime:dash-period';
 const PERIODS = [{ days: 7, label: '7 jours' }, { days: 30, label: '30 jours' }, { days: 0, label: 'Tout' }];
 const readPeriod = () => { try { const v = Number(localStorage.getItem(PERIOD_KEY)); return [0, 7, 30].includes(v) ? v : 0; } catch { return 0; } };
 
-export default function Dashboard() {
+export default function Dashboard({ user }) {
   const [days, setDaysState] = useState(readPeriod);
   const setDays = (d) => { setDaysState(d); try { localStorage.setItem(PERIOD_KEY, String(d)); } catch { /* ignore */ } };
   const { data, error } = useApi(`/admin/overview?days=${days}`, { refreshMs: 10000 });
@@ -76,6 +77,7 @@ export default function Dashboard() {
   if (o.backups?.available && (!lastBackup || Date.now() - Date.parse(lastBackup.created_at) > 7 * 86400 * 1000)) {
     alerts.push({ level: 'warning', text: lastBackup ? `Dernière sauvegarde de la base ${ago(lastBackup.created_at)}.` : 'Aucune sauvegarde de la base sur le serveur.' });
   }
+  if (o.requests_pending > 0) alerts.push({ level: 'warning', text: `${o.requests_pending} demande${o.requests_pending > 1 ? 's' : ''} d'animé en attente.` });
   if (!server.ffmpeg && server.video_processing) alerts.push({ level: 'warning', text: 'ffmpeg est introuvable : pas de conversion ni de miniature automatique.' });
 
   return (
@@ -129,6 +131,9 @@ export default function Dashboard() {
       </section>
 
       <div className="dash-grid">
+        <RequestsCard me={user} pending={o.requests_pending} />
+        <HealthCard health={o.health || []} />
+
         {/* ── Stockage par serie ─────────────────────────────── */}
         <section className="card">
           <h2>Stockage par série</h2>
@@ -284,24 +289,65 @@ export default function Dashboard() {
         {/* ── Envois incomplets ──────────────────────────────── */}
         {o.incomplete.length > 0 && <IncompleteCard items={o.incomplete} />}
 
-        {/* ── Sans sous-titres ───────────────────────────────── */}
-        {library.without_subtitles.length > 0 && (
-          <section className="card">
-            <h2>Épisodes sans sous-titres <span className="count">{library.without_subtitles.length}</span></h2>
-            <ul className="nosub-list">
-              {groupBySeries(library.without_subtitles).map((g) => (
-                <li key={g.id}>
-                  <details>
-                    <summary><Link to={`/serie/${g.id}`}>{g.title}</Link> <span className="count">{g.episodes.length}</span></summary>
-                    <p className="muted small">{g.episodes.map((e) => episodeLabel({ number: e.number })).join(' · ')}</p>
-                  </details>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
       </div>
     </div>
+  );
+}
+
+/** Boite des demandes : celles en attente, a traiter sans quitter le tableau de bord. */
+function RequestsCard({ me, pending }) {
+  const { data: rows } = useApi('/requests');
+  const waiting = (rows || []).filter((r) => r.status === 'pending').slice(0, 5);
+  return (
+    <section className="card">
+      <h2>Demandes <span className="count">{pending}</span></h2>
+      {rows && waiting.length === 0 && <p className="empty">Aucune demande en attente.</p>}
+      {waiting.length > 0 && <ul className="request-list compact">{waiting.map((r) => <RequestItem key={r.id} r={r} admin me={me} compact />)}</ul>}
+      <Link className="link small" to="/demandes">Toutes les demandes <Icon name="chevronRight" size={14} /></Link>
+    </section>
+  );
+}
+
+const epList = (list) => list.map((e) => `${e.season > 1 ? `S${e.season} ` : ''}${episodeLabel({ number: e.number })}`).join(' · ');
+
+/** Sante de la bibliotheque : par serie, ce qui manque (miniatures, sous-titres, numeros, conversions) et le generique. */
+function HealthCard({ health }) {
+  const withIssues = health.filter((h) => h.issues > 0);
+  const noIntro = health.filter((h) => h.episodes > 0 && !h.intro);
+  const ok = health.length - withIssues.length;
+  return (
+    <section className="card">
+      <h2>Santé de la bibliothèque <span className="count">{withIssues.length}</span></h2>
+      <p className="muted small">
+        {withIssues.length === 0 ? 'Aucun problème détecté.' : `${withIssues.length} série${withIssues.length > 1 ? 's' : ''} à compléter`}
+        {ok > 0 && withIssues.length > 0 ? ` · ${ok} complète${ok > 1 ? 's' : ''}` : ''}
+        {noIntro.length > 0 ? ` · générique non réglé pour ${noIntro.length} série${noIntro.length > 1 ? 's' : ''}` : ''}
+      </p>
+      <ul className="health-list">
+        {withIssues.map((h) => (
+          <li key={h.id}>
+            <details>
+              <summary><Link to={`/serie/${h.id}`}>{h.title}</Link> <span className="count">{h.issues}</span></summary>
+              <dl className="health-detail">
+                {h.missing.length > 0 && <div><dt>Numéros manquants</dt><dd>{h.missing.map((m) => `${h.missing.length > 1 || m.season > 1 ? `Saison ${m.season} : ` : ''}${m.numbers.join(', ')}`).join(' · ')}</dd></div>}
+                {h.failed.length > 0 && <div><dt>Conversion échouée</dt><dd>{epList(h.failed)}</dd></div>}
+                {h.no_thumb.length > 0 && <div><dt>Sans miniature</dt><dd>{epList(h.no_thumb)}</dd></div>}
+                {h.no_subtitles.length > 0 && <div><dt>Sans sous-titres</dt><dd>{epList(h.no_subtitles)}</dd></div>}
+                {h.no_number.length > 0 && <div><dt>Sans numéro</dt><dd>{h.no_number.length} épisode{h.no_number.length > 1 ? 's' : ''}</dd></div>}
+                <div><dt>Générique</dt><dd>{h.intro ? 'réglé pour la série' : 'non réglé'}{h.intro_overrides > 0 ? ` · ${h.intro_overrides} épisode${h.intro_overrides > 1 ? 's' : ''} avec un réglage propre` : ''}</dd></div>
+              </dl>
+            </details>
+          </li>
+        ))}
+      </ul>
+      {noIntro.length > 0 && (
+        <details className="health-intro">
+          <summary className="small">Séries sans générique réglé ({noIntro.length})</summary>
+          <p className="muted small">Ouvre un épisode en mode gestion : l'outil « Générique d'ouverture » sous le lecteur le règle pour toute la série.</p>
+          <p className="small">{noIntro.map((h, i) => <span key={h.id}>{i > 0 && ' · '}<Link to={`/serie/${h.id}`}>{h.title}</Link></span>)}</p>
+        </details>
+      )}
+    </section>
   );
 }
 
@@ -359,15 +405,6 @@ function IncompleteCard({ items }) {
 }
 
 const formatDay = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
-
-function groupBySeries(episodes) {
-  const groups = new Map();
-  for (const e of episodes) {
-    if (!groups.has(e.series_id)) groups.set(e.series_id, { id: e.series_id, title: e.series_title, episodes: [] });
-    groups.get(e.series_id).episodes.push(e);
-  }
-  return [...groups.values()].sort((a, b) => b.episodes.length - a.episodes.length);
-}
 
 /** Relance la conversion d'un episode en echec. */
 function RetryButton({ id }) {

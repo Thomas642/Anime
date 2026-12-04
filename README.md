@@ -150,7 +150,7 @@ Menu du compte > **Tableau de bord** (`/admin`), actualisé toutes les 10 second
   est celui du VPS, partagé avec les autres services. Détail du site : vidéos, miniatures, sous-titres, base.
 - **Chiffres clés** : séries, épisodes, durée totale, épisodes sous-titrés, comptes actifs cette semaine.
 - **Stockage par série**, **conversions** en cours ou en échec, **activité récente** (qui regarde quoi), **envois
-  incomplets**, **épisodes sans sous-titres**.
+  incomplets**.
 - **Nettoyage** : suppression d'un envoi incomplet, ou de tous ceux de plus de 24 h en un clic
   (`DELETE /api/admin/incomplete?older_than_hours=24`). `update.sh` vide aussi le cache de construction Docker
   après chaque mise à jour.
@@ -166,7 +166,31 @@ Menu du compte > **Tableau de bord** (`/admin`), actualisé toutes les 10 second
 - **Journal d'administration** : chaque modification réussie d'un administrateur (séries, épisodes, sous-titres,
   comptes, appareils, nettoyages, sauvegardes), avec la cible, l'auteur et l'heure (`GET /api/admin/log`, 2000
   dernières entrées gardées).
-- **Épisodes sans sous-titres** regroupés par série.
+- **Santé de la bibliothèque**, par série : numéros d'épisodes manquants (entre le plus petit et le plus grand de
+  chaque saison), conversions échouées, épisodes sans miniature, sans sous-titres ou sans numéro, et générique réglé
+  ou non (avec le nombre d'épisodes qui ont leur propre réglage).
+- **Demandes** : les demandes d'animés en attente, à marquer « ajoutée » (avec la série correspondante et un message)
+  ou « refusée » sans quitter le tableau de bord ; alerte tant qu'il en reste.
+
+### Demandes d'animés
+
+Page **Demandes** (`/demandes`, barre d'onglets ou menu du compte). Un spectateur propose un titre avec une précision
+facultative, suit l'état de ses demandes (en attente, ajoutée, refusée) et lit la réponse ; il peut retirer une
+demande tant qu'elle est en attente (20 en attente au maximum par profil). Un administrateur voit les demandes de toute
+la famille (filtres En attente / Traitées / Toutes), les traite, les remet en attente ou les supprime ; chaque
+traitement est noté dans le journal d'administration.
+
+### Navigation et vue spectateur
+
+- **Téléphone** (écran de 720 px de large ou moins) : barre d'onglets en bas (Accueil, Ma liste, Demandes, Historique,
+  Compte), masquée pendant la lecture. **Ma liste** a sa propre page (`/ma-liste`).
+- **Lecteur** : bouton « Liste des épisodes » (touche E) qui ouvre un panneau latéral dans le lecteur, plein écran
+  compris : épisodes par saison, progression, épisode en cours mis en avant.
+- **Générique d'ouverture** : réglé une fois pour toute la série depuis le lecteur (mode gestion, outil « Générique
+  d'ouverture »), avec un réglage propre à un épisode si besoin.
+- **Voir comme un spectateur** (menu du compte, administrateurs) : le site s'affiche avec les données et les droits
+  d'un compte spectateur, sans se déconnecter (en-tête `X-View-As: viewer` envoyé à l'API, mémorisé pour l'onglet).
+  Un bandeau permet de revenir à la vue administrateur.
 
 ### Actions groupées (mode gestion)
 
@@ -420,6 +444,9 @@ lectures (GET, sauf `/api/users` et `/api/storage`), à sa progression et à son
 | POST | /api/me/profile | Choisir le profil sur cet appareil `{ id }` |
 | GET / DELETE | /api/me/history | Historique du profil / tout effacer |
 | GET | /api/top | Top 10 de la famille |
+| GET / POST | /api/requests | Demandes d'animés (les siennes ; toutes pour un administrateur) / nouvelle `{ title, note? }` |
+| PUT | /api/requests/:id | Traitement (administrateurs) `{ status: pending\|added\|refused, reply?, series_id? }` |
+| DELETE | /api/requests/:id | Retrait (sa demande en attente, ou administrateur) |
 | PUT | /api/me/password | Changer son mot de passe `{ current, password }` |
 | GET | /api/progress | Progression de lecture du compte connecté |
 | PUT / DELETE | /api/progress/:episodeId | Position `{ pos, dur, watched? }` / remise à zéro |

@@ -183,7 +183,7 @@ export default function Library({ user }) {
   );
 }
 
-function PosterCard({ s }) {
+export function PosterCard({ s }) {
   return (
     <Link to={`/serie/${s.id}`} className="poster-card" style={accentStyle(s.accent)}>
       <div className="poster-wrap">

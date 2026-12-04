@@ -24,7 +24,7 @@ const readVolume = () => {
 
 const Player = forwardRef(function Player({
   src, poster, subtitles, intro, storyboard, startAt = 0, next, settings, onSettingsChange,
-  onTick, onPauseSave, onEnded, onNext, onError, onNoPicture,
+  onTick, onPauseSave, onEnded, onNext, onError, onNoPicture, episodes,
 }, ref) {
   const wrap = useRef(null);
   const video = useRef(null);
@@ -41,7 +41,7 @@ const Player = forwardRef(function Player({
   const [waiting, setWaiting] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [visible, setVisible] = useState(true);
-  const [menu, setMenu] = useState(null);           // null | 'subs'
+  const [menu, setMenu] = useState(null);           // null | 'subs' | 'episodes'
   const [track, setTrack] = useState(-1);           // index de la piste affichee, -1 = aucune
   const [hover, setHover] = useState(null);         // { x, t } survol de la barre
   const [toast, setToast] = useState(null);
@@ -79,7 +79,7 @@ const Player = forwardRef(function Player({
     setVisible(true);
     clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(() => {
-      if (video.current && !video.current.paused) { setVisible(false); setMenu(null); }
+      if (video.current && !video.current.paused) { setVisible(false); setMenu((m) => (m === 'episodes' ? m : null)); }
     }, HIDE_AFTER_MS);
   }, []);
   useEffect(() => () => clearTimeout(hideTimer.current), []);
@@ -193,6 +193,7 @@ const Player = forwardRef(function Player({
         i: () => { if (intro && v.currentTime < intro.end) skipIntro(); },
         n: () => { if (next) onNext?.(); },
         t: () => setCinema((c) => { flash(c ? 'Mode cinéma désactivé' : 'Mode cinéma'); return !c; }),
+        e: () => { if (episodes) setMenu((m) => (m === 'episodes' ? null : 'episodes')); },
       }[k];
       if (!handled) return;
       e.preventDefault();
@@ -201,7 +202,7 @@ const Player = forwardRef(function Player({
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [togglePlay, seekBy, toggleFullscreen, cycleSubs, skipIntro, intro, next, onNext, flash, poke, menu]);
+  }, [togglePlay, seekBy, toggleFullscreen, cycleSubs, skipIntro, intro, next, onNext, flash, poke, menu, episodes]);
 
   // ── Episode suivant automatique ──
   useEffect(() => {
@@ -339,6 +340,17 @@ const Player = forwardRef(function Player({
         </div>
       )}
 
+      {/* Liste des episodes : panneau lateral dans le lecteur (visible aussi en plein ecran). */}
+      {menu === 'episodes' && episodes && (
+        <aside className="ep-panel" aria-label="Épisodes" onPointerDown={(e) => e.stopPropagation()} onScroll={poke}>
+          <div className="ep-panel-head">
+            <strong>Épisodes</strong>
+            <button className="ctl" onClick={() => setMenu(null)} aria-label="Fermer la liste des épisodes (Échap)"><Icon name="close" size={20} /></button>
+          </div>
+          {episodes}
+        </aside>
+      )}
+
       <div className="controls" onPointerDown={(e) => e.stopPropagation()}>
         <div
           ref={barRef}
@@ -384,6 +396,11 @@ const Player = forwardRef(function Player({
           <span className="ctl-time">{formatTime(time)} <span className="muted">/ {formatTime(duration)}</span></span>
           <span className="grow" />
           {next && <button className="ctl" onClick={onNext} aria-label="Épisode suivant (N)" title="Épisode suivant (N)"><Icon name="skipNext" size={22} /></button>}
+          {episodes && (
+            <button className={`ctl${menu === 'episodes' ? ' on' : ''}`} onClick={() => setMenu(menu === 'episodes' ? null : 'episodes')} aria-expanded={menu === 'episodes'} aria-label="Liste des épisodes (E)" title="Liste des épisodes (E)">
+              <Icon name="list" size={22} />
+            </button>
+          )}
           <div className="ctl-menu-wrap">
             <button className={`ctl${track >= 0 ? ' on' : ''}`} onClick={() => setMenu(menu === 'subs' ? null : 'subs')} aria-expanded={menu === 'subs'} aria-label="Sous-titres et réglages (S)" title="Sous-titres et réglages (S)">
               <Icon name="captions" size={22} />

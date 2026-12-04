@@ -82,6 +82,7 @@ export default function Watch({ user }) {
         onNext={goNext}
         onError={onError}
         onNoPicture={setNoPicture}
+        episodes={ready.length > 1 ? <EpisodePanel episodes={ready} current={ep.id} series={series} multiSeason={multiSeason} /> : null}
       />
 
       {processing && ep.media?.action && ep.media.action !== 'none' && (
@@ -126,6 +127,7 @@ export default function Watch({ user }) {
           <li><kbd>I</kbd> : passer l'intro</li>
           <li><kbd>N</kbd> : épisode suivant</li>
           <li><kbd>T</kbd> : mode cinéma</li>
+          <li><kbd>E</kbd> : liste des épisodes</li>
         </ul>
       </details>
 
@@ -152,6 +154,40 @@ export default function Watch({ user }) {
       )}
     </div>
   );
+}
+
+/** Liste des episodes dans le lecteur : par saison, episode en cours mis en avant et amene dans la zone visible. */
+function EpisodePanel({ episodes, current, series, multiSeason }) {
+  const ref = useRef(null);
+  // Defilement du panneau seulement (scrollIntoView ferait aussi defiler la page).
+  useEffect(() => {
+    const el = ref.current;
+    const box = el?.closest('.ep-panel');
+    if (box) box.scrollTop = el.offsetTop - box.clientHeight / 2 + el.offsetHeight / 2;
+  }, []);
+  const seasons = [...new Set(episodes.map((e) => e.season))];
+  return seasons.map((season) => (
+    <div key={season} className="ep-panel-season">
+      {multiSeason && <span className="ep-panel-title">{seasonName(series, season)}</span>}
+      <ul>
+        {episodes.filter((e) => e.season === season).map((e) => {
+          const pr = progressOf(e.id);
+          const here = e.id === current;
+          return (
+            <li key={e.id} ref={here ? ref : undefined}>
+              <Link to={`/regarder/${e.id}`} className={`ep-panel-item${here ? ' current' : ''}`} aria-current={here ? 'true' : undefined}>
+                <Thumb src={e.thumb_url} seed={series.title} number={e.number} progress={pr} watched={pr?.watched} duration={e.duration} />
+                <span className="ep-panel-text">
+                  <strong>{episodeLabel(e)}</strong>
+                  <span className="small">{here ? 'En cours' : pr?.watched ? 'Vu' : pr?.pos > 0 && pr?.dur ? `${Math.round((pr.pos / pr.dur) * 100)} % vu` : e.duration ? formatTime(e.duration) : ''}</span>
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  ));
 }
 
 /** Reglage du generique depuis le lecteur (administrateurs, mode gestion). */

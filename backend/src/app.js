@@ -266,6 +266,13 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
   // Toutes les routes suivantes exigent une session.
   r.use(auth.requireSession);
 
+  // « Voir comme un spectateur » : un administrateur qui envoie cet en-tete est traite comme un spectateur
+  // (memes donnees, memes droits). /auth/status, au-dessus, renvoie toujours le vrai role.
+  r.use((req, res, next) => {
+    if (req.user.role === 'admin' && req.get('x-view-as') === 'viewer') req.user = { ...req.user, role: 'viewer', viewing_as: true };
+    next();
+  });
+
   // Spectateurs : lecture seule (series, episodes, medias) + leur progression et leur mot de passe.
   r.use((req, res, next) => {
     if (req.user.role === 'admin') return next();
@@ -274,6 +281,8 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     if (['/me/password', '/me/settings'].includes(req.path) && req.method === 'PUT') return next();
     if (/^\/me\/(profile|profiles)(\/\d+(\/animation)?)?$/.test(req.path) && ['POST', 'PUT', 'DELETE'].includes(req.method)) return next();
     if (req.path === '/me/history' && req.method === 'DELETE') return next();
+    if (req.path === '/requests' && req.method === 'POST') return next();
+    if (/^\/requests\/\d+$/.test(req.path) && req.method === 'DELETE') return next();
     return auth.requireAdmin(req, res, next);
   });
   const isAdmin = (req) => req.user.role === 'admin';
@@ -297,6 +306,8 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     const s = db.prepare('SELECT label, episode_id FROM subtitle WHERE id = ?').get(sid);
     return s ? `${s.label} — ${episodeName(s.episode_id)}` : `Piste ${sid}`;
   };
+  const requestName = (rid) => db.prepare('SELECT title FROM anime_request WHERE id = ?').get(rid)?.title ?? `Demande ${rid}`;
+  const REQUEST_STATUS = { pending: 'en attente', added: 'ajoutée', refused: 'refusée' };
   // [methode, motif, action, cible(params, body)]
   const LOG_RULES = [
     ['POST', /^\/series$/, 'Série créée', (p, b) => b.title],
@@ -327,6 +338,8 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     ['DELETE', /^\/users\/(\d+)\/sessions\/\d+$/, 'Appareil déconnecté', (p) => accountName(p[1])],
     ['DELETE', /^\/admin\/incomplete$/, 'Envois incomplets nettoyés', () => null],
     ['POST', /^\/admin\/backup$/, 'Sauvegarde de la base', () => null],
+    ['PUT', /^\/requests\/(\d+)$/, 'Demande traitée', (p, b) => `${requestName(p[1])}${b.status ? ` · ${REQUEST_STATUS[b.status] || b.status}` : ''}`],
+    ['DELETE', /^\/requests\/(\d+)$/, 'Demande supprimée', (p) => requestName(p[1])],
   ];
   function userChanges(b) {
     const parts = [];
@@ -543,6 +556,55 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     res.status(204).end();
   });
 
+  // ---------- Demandes d'animes ----------
+  const MAX_PENDING_REQUESTS = 20;
+  const requestView = (x) => ({
+    id: x.id, title: x.title, note: x.note, status: x.status, reply: x.reply, series_id: x.series_id,
+    series_title: x.series_title ?? null, created_at: x.created_at, handled_at: x.handled_at, handled_by: x.handled_by,
+    user_id: x.user_id, user_name: x.display_name || x.username,
+  });
+  const REQUEST_SELECT = `SELECT q.*, u.username, u.display_name, s.title AS series_title FROM anime_request q
+    JOIN app_user u ON u.id = q.user_id LEFT JOIN series s ON s.id = q.series_id`;
+  r.get('/requests', (req, res) => {
+    const rows = isAdmin(req)
+      ? db.prepare(`${REQUEST_SELECT} ORDER BY q.status = 'pending' DESC, q.id DESC LIMIT 300`).all()
+      : db.prepare(`${REQUEST_SELECT} WHERE q.user_id = ? ORDER BY q.id DESC LIMIT 100`).all(req.user.id);
+    res.json(rows.map(requestView));
+  });
+  r.post('/requests', (req, res) => {
+    const title = text(req.body?.title, { field: 'Titre', max: 200, required: true });
+    const note = text(req.body?.note, { field: 'Précision', max: 500 });
+    const pending = db.prepare("SELECT title FROM anime_request WHERE user_id = ? AND status = 'pending'").all(req.user.id);
+    if (pending.length >= MAX_PENDING_REQUESTS) throw httpError(400, `${MAX_PENDING_REQUESTS} demandes en attente au maximum`);
+    if (pending.some((p) => p.title.toLowerCase() === title.toLowerCase())) throw httpError(409, 'Tu as déjà demandé ce titre');
+    const info = db.prepare('INSERT INTO anime_request (user_id, title, note) VALUES (?, ?, ?)').run(req.user.id, title, note);
+    res.status(201).json(requestView(db.prepare(`${REQUEST_SELECT} WHERE q.id = ?`).get(info.lastInsertRowid)));
+  });
+  r.put('/requests/:id', (req, res) => {
+    const q = db.prepare('SELECT * FROM anime_request WHERE id = ?').get(id(req.params.id));
+    if (!q) throw notFound('Demande');
+    const b = req.body || {};
+    const status = b.status ?? q.status;
+    if (!Object.hasOwn(REQUEST_STATUS, status)) throw httpError(400, 'Statut invalide');
+    const reply = 'reply' in b ? text(b.reply, { field: 'Réponse', max: 500 }) : q.reply;
+    let seriesId = q.series_id;
+    if ('series_id' in b) {
+      seriesId = b.series_id === null || b.series_id === '' ? null : id(b.series_id);
+      if (seriesId && !getSeries(seriesId)) throw notFound('Serie');
+    }
+    const handled = status === 'pending' ? [null, null] : [q.status === status && q.handled_at ? q.handled_at : new Date().toISOString(), req.user.display_name || req.user.username];
+    db.prepare('UPDATE anime_request SET status = ?, reply = ?, series_id = ?, handled_at = ?, handled_by = ? WHERE id = ?')
+      .run(status, reply, seriesId, handled[0], handled[1], q.id);
+    res.json(requestView(db.prepare(`${REQUEST_SELECT} WHERE q.id = ?`).get(q.id)));
+  });
+  r.delete('/requests/:id', (req, res) => {
+    const q = db.prepare('SELECT * FROM anime_request WHERE id = ?').get(id(req.params.id));
+    if (!q) throw notFound('Demande');
+    if (!isAdmin(req) && (q.user_id !== req.user.id || q.status !== 'pending')) throw httpError(403, 'Seule une demande en attente que tu as faite peut être retirée');
+    db.prepare('DELETE FROM anime_request WHERE id = ?').run(q.id);
+    res.status(204).end();
+  });
+
   // ---------- Recemment ajoutes ----------
   r.get('/recent', (req, res) => {
     const rows = db.prepare(`SELECT e.*, s.title AS series_title FROM episode e JOIN series s ON s.id = e.series_id
@@ -740,6 +802,40 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
     };
   }
 
+  // Sante de la bibliotheque, par serie : miniatures, sous-titres, conversions, numeros manquants, generique.
+  function libraryHealth(eps, subtitled) {
+    const out = [];
+    for (const s of db.prepare('SELECT id, title, intro_start, intro_end FROM series ORDER BY title COLLATE NOCASE').all()) {
+      const list = eps.filter((e) => e.series_id === s.id);
+      const ready = list.filter((e) => e.status === 'ready');
+      const label = (e) => ({ id: e.id, number: e.number, season: e.season || 1, title: e.title });
+      // Numeros entiers absents entre le plus petit et le plus grand de chaque saison (episodes en ligne ou en cours d'envoi).
+      const missing = [];
+      for (const season of [...new Set(list.map((e) => e.season || 1))].sort((a, b) => a - b)) {
+        const nums = new Set(list.filter((e) => (e.season || 1) === season && Number.isInteger(e.number)).map((e) => e.number));
+        if (nums.size < 2) continue;
+        const min = Math.min(...nums); const max = Math.max(...nums);
+        const gaps = [];
+        for (let n = min; n <= max && gaps.length < 50; n += 1) if (!nums.has(n)) gaps.push(n);
+        if (gaps.length) missing.push({ season, numbers: gaps });
+      }
+      const h = {
+        id: s.id, title: s.title, episodes: ready.length,
+        no_thumb: ready.filter((e) => !e.thumb_file).map(label),
+        no_subtitles: ready.filter((e) => !subtitled.has(e.id)).map(label),
+        failed: list.filter((e) => e.processing === 'failed').map(label),
+        no_number: ready.filter((e) => e.number === null).map(label),
+        missing,
+        intro: s.intro_start !== null && s.intro_end !== null,
+        intro_overrides: ready.filter((e) => e.intro_start !== null && e.intro_end !== null).length,
+      };
+      h.issues = h.no_thumb.length + h.no_subtitles.length + h.failed.length + h.no_number.length
+        + missing.reduce((t, m) => t + m.numbers.length, 0);
+      out.push(h);
+    }
+    return out;
+  }
+
   r.get('/admin/overview', async (req, res) => {
     const days = Number(req.query.days ?? 0);
     if (![0, 7, 30].includes(days)) throw httpError(400, 'Période invalide (0, 7 ou 30 jours)');
@@ -794,6 +890,8 @@ export function createApp(db, { mediaDir = process.env.MEDIA_DIR || path.join(pr
         ...epLabel(e), original_name: e.original_name, received: fileSize(`${abs(e.video_file)}.part`), size: e.video_size, created_at: e.created_at,
       })),
       users: { ...users, admins: users.admins || 0, disabled: users.disabled || 0 },
+      requests_pending: db.prepare("SELECT COUNT(*) AS n FROM anime_request WHERE status = 'pending'").get().n,
+      health: libraryHealth(eps, subtitled),
       stats: {
         days,
         ...viewingStats(days),
