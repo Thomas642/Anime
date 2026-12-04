@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { setManage, useManage } from '../manage.js';
+import { setViewAsViewer, useViewAs } from '../viewas.js';
+import { api } from '../api.js';
 import { updateSettings, useSettings } from '../settings.js';
 import { SEASON_LABEL, currentSeason } from './Seasonal.jsx';
 import Icon from './Icon.jsx';
@@ -11,7 +13,8 @@ import Avatar from './Avatar.jsx';
  * Motif « disclosure » (bouton aria-expanded + liste de liens et boutons ordinaires, parcourue au Tab) :
  * plus simple et plus juste que role="menu", qui promet une navigation aux fleches.
  */
-export default function AccountMenu({ user, profiles = [], onLogout, onSwitchProfile }) {
+export default function AccountMenu({ user, realAdmin = false, profiles = [], onLogout, onSwitchProfile }) {
+  const viewAs = useViewAs();
   const [open, setOpen] = useState(false);
   const manage = useManage();
   const ref = useRef(null);
@@ -41,7 +44,7 @@ export default function AccountMenu({ user, profiles = [], onLogout, onSwitchPro
         <div className="menu">
           <div className="menu-head">
             <strong>{name}</strong>
-            <span className="muted small">{user.is_profile ? 'Profil de la famille' : `@${user.username} · ${isAdmin ? 'Administrateur' : 'Spectateur'}`}</span>
+            <span className="muted small">{user.is_profile ? 'Profil de la famille' : `@${user.username} · ${isAdmin ? 'Administrateur' : realAdmin ? 'Vue spectateur' : 'Spectateur'}`}</span>
           </div>
           {isAdmin && (
             <>
@@ -57,6 +60,13 @@ export default function AccountMenu({ user, profiles = [], onLogout, onSwitchPro
               </Link>
             </>
           )}
+          {realAdmin && (
+            <button aria-pressed={viewAs} className="menu-item" onClick={() => { setViewAsViewer(!viewAs); if (!viewAs) setManage(false); api.clear(); api.invalidate(); setOpen(false); }}>
+              <Icon name="eye" size={17} />
+              <span>Voir comme un spectateur<small className="menu-sub">Sans se déconnecter</small></span>
+              <span className={`switch${viewAs ? ' on' : ''}`} aria-hidden="true" />
+            </button>
+          )}
           <button aria-pressed={settings.seasonal !== false} className="menu-item" onClick={() => updateSettings({ seasonal: settings.seasonal === false })}>
             <Icon name="sparkle" size={17} />
             <span>Décor de saison<small className="menu-sub">{season ? `En ce moment : ${SEASON_LABEL[season]}` : 'Hors saison en ce moment'}</small></span>
@@ -67,6 +77,12 @@ export default function AccountMenu({ user, profiles = [], onLogout, onSwitchPro
               <Icon name="users" size={17} /> <span>Changer de profil</span>
             </button>
           )}
+          <Link className="menu-item" to="/ma-liste" onClick={() => setOpen(false)}>
+            <Icon name="bookmark" size={17} /> <span>Ma liste</span>
+          </Link>
+          <Link className="menu-item" to="/demandes" onClick={() => setOpen(false)}>
+            <Icon name="inbox" size={17} /> <span>{isAdmin ? 'Demandes de la famille' : 'Demander un animé'}</span>
+          </Link>
           <Link className="menu-item" to="/historique" onClick={() => setOpen(false)}>
             <Icon name="history" size={17} /> <span>Mon historique</span>
           </Link>

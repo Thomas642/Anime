@@ -1,3 +1,5 @@
+import { viewingAsViewer } from './viewas.js';
+
 // Client HTTP de l'API, avec cache memoire des GET (affichage immediat au retour
 // sur une page, puis rafraichissement en arriere-plan).
 export class ApiError extends Error {
@@ -39,10 +41,13 @@ export function errorFromResponse(status, data, retryAfter = null) {
 }
 
 async function request(method, path, body) {
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  if (viewingAsViewer()) headers['X-View-As'] = 'viewer';
   const res = await fetch(`/api${path}`, {
     method,
     credentials: 'same-origin',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   });
   if (res.status === 204) return null;

@@ -507,3 +507,64 @@ test('actions groupees sur les episodes et journal d administration', async () =
   // Les erreurs (404, 400) ne sont pas notees.
   assert.ok(!older.some((x) => x.action === 'Épisode supprimé' && x.target === 'Épisode 999999'));
 });
+
+test('demandes d animes, vue spectateur et sante de la bibliotheque', async () => {
+  const adminCookie = cookie;
+  assert.equal((await call('POST', '/users', { username: 'nina', password: 'motdepasse3', display_name: 'Nina' })).status, 201);
+  const s = (await call('POST', '/series', { title: 'Sante' })).body;
+  for (const n of [1, 2, 5]) {
+    const e = (await call('POST', `/series/${s.id}/episodes`, { filename: `s${n}.mp4`, size: 3, number: n })).body;
+    await call('PUT', `/episodes/${e.id}/upload?offset=0`, undefined, { raw: Buffer.from('abc'), headers: { 'Content-Type': 'application/octet-stream' } });
+  }
+
+  // Vue spectateur : l'en-tete retire les droits et les details techniques, /auth/status garde le vrai role.
+  const asViewer = { headers: { 'X-View-As': 'viewer' } };
+  assert.equal((await call('POST', '/series', { title: 'Non' }, asViewer)).status, 403);
+  assert.equal((await call('GET', '/admin/overview', undefined, asViewer)).status, 403);
+  const seen = (await call('GET', `/series/${s.id}`, undefined, asViewer)).body;
+  assert.equal(seen.episodes[0].original_name, undefined);
+  assert.equal((await call('GET', '/auth/status', undefined, asViewer)).body.user.role, 'admin');
+
+  // Sante : numeros manquants 3 et 4, pas de miniature ni de sous-titres, pas de generique.
+  const h = (await call('GET', '/admin/overview')).body.health.find((x) => x.id === s.id);
+  assert.deepEqual(h.missing, [{ season: 1, numbers: [3, 4] }]);
+  assert.equal(h.no_thumb.length, 3);
+  assert.equal(h.no_subtitles.length, 3);
+  assert.equal(h.intro, false);
+  assert.equal(h.issues, 3 + 3 + 2);
+
+  // Demandes : un spectateur demande, voit seulement les siennes, peut retirer une demande en attente.
+  cookie = '';
+  await call('POST', '/auth/login', { username: 'nina', password: 'motdepasse3' });
+  assert.equal((await call('POST', '/requests', { title: '' })).status, 400);
+  const q1 = await call('POST', '/requests', { title: 'Frieren', note: 'en VOSTFR' });
+  assert.equal(q1.status, 201);
+  assert.equal(q1.body.status, 'pending');
+  assert.equal((await call('POST', '/requests', { title: 'frieren' })).status, 409);
+  const q2 = (await call('POST', '/requests', { title: 'Dandadan' })).body;
+  assert.equal((await call('PUT', `/requests/${q1.body.id}`, { status: 'added' })).status, 403);
+  assert.equal((await call('DELETE', `/requests/${q2.id}`)).status, 204);
+  assert.deepEqual((await call('GET', '/requests')).body.map((x) => x.title), ['Frieren']);
+
+  // L'administrateur voit toutes les demandes, la marque ajoutee avec un lien vers la serie.
+  cookie = adminCookie;
+  const mine = (await call('POST', '/requests', { title: 'Demande admin' })).body;
+  const all = (await call('GET', '/requests')).body;
+  assert.ok(all.some((x) => x.id === q1.body.id && x.user_name === 'Nina'));
+  assert.equal((await call('GET', '/admin/overview')).body.requests_pending, 2);
+  assert.equal((await call('PUT', `/requests/${q1.body.id}`, { status: 'nimporte' })).status, 400);
+  const done = (await call('PUT', `/requests/${q1.body.id}`, { status: 'added', reply: 'C\'est en ligne !', series_id: s.id })).body;
+  assert.deepEqual([done.status, done.series_title, done.reply], ['added', 'Sante', 'C\'est en ligne !']);
+  assert.ok(done.handled_at && done.handled_by);
+  assert.equal((await call('DELETE', `/requests/${mine.id}`)).status, 204);
+  const log = (await call('GET', '/admin/log?limit=5')).body.entries.map((x) => [x.action, x.target]);
+  assert.deepEqual(log.slice(0, 2), [['Demande supprimée', 'Demande admin'], ['Demande traitée', 'Frieren · ajoutée']]);
+
+  // Le spectateur voit la reponse ; une demande traitee ne peut plus etre retiree par lui.
+  cookie = '';
+  await call('POST', '/auth/login', { username: 'nina', password: 'motdepasse3' });
+  const back = (await call('GET', '/requests')).body[0];
+  assert.deepEqual([back.status, back.reply, back.series_id], ['added', 'C\'est en ligne !', s.id]);
+  assert.equal((await call('DELETE', `/requests/${back.id}`)).status, 403);
+  cookie = adminCookie;
+});

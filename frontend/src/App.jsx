@@ -3,6 +3,7 @@ import { Link, Navigate, Route, Routes, useLocation, useNavigate } from 'react-r
 import { api, onUnauthorized } from './api.js';
 import { clearProgress, loadProgress } from './progress.js';
 import { setManage } from './manage.js';
+import { setViewAsViewer, useViewAs } from './viewas.js';
 import { initSettings, useSettings } from './settings.js';
 import { interceptLinks } from './transition.js';
 import Seasonal, { currentSeason } from './components/Seasonal.jsx';
@@ -20,6 +21,9 @@ import Dashboard from './pages/Dashboard.jsx';
 import Account from './pages/Account.jsx';
 import History from './pages/History.jsx';
 import WhoWatching from './pages/WhoWatching.jsx';
+import MyList from './pages/MyList.jsx';
+import Requests from './pages/Requests.jsx';
+import Icon from './components/Icon.jsx';
 
 // « Qui regarde ? » : demande une fois par session de navigateur (onglet), si le compte a plusieurs profils.
 const PICKED_KEY = 'anime:profile-picked';
@@ -36,7 +40,7 @@ export default function App() {
       setError(null);
       const status = await api.refresh('/auth/status');
       if (status.authenticated) {
-        if (status.user.role !== 'admin') setManage(false);
+        if (status.user.role !== 'admin') { setManage(false); setViewAsViewer(false); }
         initSettings(status.user.settings);
         await loadProgress();
         setChoosing(status.profiles?.length > 1 && !picked());
@@ -86,7 +90,7 @@ export default function App() {
   if (choosing) {
     return <WhoWatching profiles={auth.profiles} onPick={pickProfile} />;
   }
-  return <Shell user={auth.user} profiles={auth.profiles || []} onLogout={logout} onSwitchProfile={() => { setPicked(false); setChoosing(true); }} />;
+  return <Shell realUser={auth.user} profiles={auth.profiles || []} onLogout={logout} onSwitchProfile={() => { setPicked(false); setChoosing(true); }} />;
 }
 
 function BootError({ error, onRetry }) {
@@ -105,7 +109,10 @@ function BootError({ error, onRetry }) {
   );
 }
 
-function Shell({ user, profiles, onLogout, onSwitchProfile }) {
+function Shell({ realUser, profiles, onLogout, onSwitchProfile }) {
+  // « Voir comme un spectateur » : tout le site prend le role spectateur (l'API aussi, via l'en-tete X-View-As).
+  const viewAs = useViewAs() && realUser.role === 'admin';
+  const user = viewAs ? { ...realUser, role: 'viewer' } : realUser;
   const location = useLocation();
   const navigate = useNavigate();
   const mainRef = useRef(null);
@@ -140,8 +147,15 @@ function Shell({ user, profiles, onLogout, onSwitchProfile }) {
       <a href="#contenu" className="skip-link">Aller au contenu</a>
       <header className={`topbar${scrolled ? ' scrolled' : ''}`}>
         <Link to="/" className="brand" aria-label="Accueil"><Logo size={34} /></Link>
-        <AccountMenu user={user} profiles={profiles} onLogout={onLogout} onSwitchProfile={onSwitchProfile} />
+        <AccountMenu user={user} realAdmin={realUser.role === 'admin'} profiles={profiles} onLogout={onLogout} onSwitchProfile={onSwitchProfile} />
       </header>
+      {viewAs && (
+        <div className="viewas-bar" role="status">
+          <Icon name="eye" size={16} />
+          <span><strong>Vue spectateur</strong> : le site s'affiche comme pour un compte spectateur.</span>
+          <button className="ghost-btn small-btn" onClick={() => { setViewAsViewer(false); api.clear(); api.invalidate(); }}>Quitter</button>
+        </div>
+      )}
       <main id="contenu" tabIndex={-1} ref={mainRef} className="page" key={location.pathname}>
         <Routes>
           <Route path="/" element={<Library user={user} />} />
@@ -149,7 +163,9 @@ function Shell({ user, profiles, onLogout, onSwitchProfile }) {
           <Route path="/regarder/:id" element={<Watch user={user} />} />
           <Route path="/compte" element={<Account user={user} />} />
           <Route path="/historique" element={<History />} />
-          {isAdmin && <Route path="/admin" element={<Dashboard />} />}
+          <Route path="/ma-liste" element={<MyList />} />
+          <Route path="/demandes" element={<Requests user={user} />} />
+          {isAdmin && <Route path="/admin" element={<Dashboard user={user} />} />}
           {isAdmin && <Route path="/admin/comptes" element={<Admin me={user} />} />}
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -158,8 +174,34 @@ function Shell({ user, profiles, onLogout, onSwitchProfile }) {
         <Logo size={22} />
         <span>Pour regarder ensemble, en VOSTFR.</span>
       </footer>
+      {!location.pathname.startsWith('/regarder') && <BottomNav />}
       {isAdmin && <UploadTray />}
       {showSeason && <Seasonal season={season} />}
     </div>
+  );
+}
+
+// Barre d'onglets en bas de l'ecran sur telephone (masquee en CSS sur grand ecran et pendant la lecture).
+const TABS = [
+  ['/', 'home', 'Accueil'],
+  ['/ma-liste', 'bookmark', 'Ma liste'],
+  ['/demandes', 'inbox', 'Demandes'],
+  ['/historique', 'history', 'Historique'],
+  ['/compte', 'user', 'Compte'],
+];
+function BottomNav() {
+  const { pathname } = useLocation();
+  return (
+    <nav className="bottom-nav" aria-label="Navigation principale">
+      {TABS.map(([to, icon, label]) => {
+        const current = to === '/' ? pathname === '/' || pathname.startsWith('/serie/') : pathname.startsWith(to);
+        return (
+          <Link key={to} to={to} className={current ? 'on' : ''} aria-current={current ? 'page' : undefined}>
+            <Icon name={icon} size={22} />
+            <span>{label}</span>
+          </Link>
+        );
+      })}
+    </nav>
   );
 }
